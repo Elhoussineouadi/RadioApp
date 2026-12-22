@@ -73,13 +73,16 @@ import com.example.auth.signOutUser
 import com.example.data.Appointment
 import com.example.data.Patient
 import com.example.data.RadiotherapyRepository
+import com.example.data.TeamRepository
 import com.example.data.Treatment
 import com.example.ui.ClinicalUiState
 import com.example.ui.MainTab
 import com.example.ui.RadiotherapyViewModel
 import com.example.ui.components.AppointmentFormDialog
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.IncomingInvitesBanner
 import com.example.ui.components.PatientFormDialog
+import com.example.ui.components.TeamRoleBadge
 import com.example.ui.components.TreatmentFormDialog
 import com.example.ui.screens.AgendaScreen
 import com.example.ui.screens.AuthScreen
@@ -152,12 +155,25 @@ private fun AuthenticatedClinicalApp(
                 }
                 val databaseId = app.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(databaseId)
-                RadiotherapyViewModel(RadiotherapyRepository(db), currentUserId)
+                RadiotherapyViewModel(
+                    repository = RadiotherapyRepository(db),
+                    teamRepository = TeamRepository(db),
+                    currentUserId = currentUserId,
+                    currentUserEmail = userEmail,
+                    currentUserDisplayName = userName
+                )
             }
         }
     )
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val activeWorkspace by viewModel.activeWorkspace.collectAsStateWithLifecycle()
+    val teamMembers by viewModel.teamMembers.collectAsStateWithLifecycle()
+    val currentRole by viewModel.currentRole.collectAsStateWithLifecycle()
+    val incomingInvites by viewModel.incomingInvites.collectAsStateWithLifecycle()
+    val sentInvites by viewModel.sentInvites.collectAsStateWithLifecycle()
+    val hasLegacyData by viewModel.hasLegacyData.collectAsStateWithLifecycle()
+    val isMigrating by viewModel.isMigrating.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val patientFilter by viewModel.patientFilter.collectAsStateWithLifecycle()
     val patientSort by viewModel.patientSort.collectAsStateWithLifecycle()
@@ -319,7 +335,8 @@ private fun AuthenticatedClinicalApp(
                     showAppointmentDialog = true
                 },
                 onUpdateAppointmentStatus = viewModel::updateAppointmentStatus,
-                onDeleteAppointment = { appt -> viewModel.deleteAppointment(appt.id) }
+                onDeleteAppointment = { appt -> viewModel.deleteAppointment(appt.id) },
+                currentRole = currentRole
             )
             SnackbarHost(
                 hostState = snackbarHostState,
@@ -353,11 +370,18 @@ private fun AuthenticatedClinicalApp(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = stringResource(R.string.app_name),
+                                text = activeWorkspace?.name?.ifBlank { stringResource(R.string.app_name) }
+                                    ?: stringResource(R.string.app_name),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.secondary
                             )
                         }
+                    },
+                    actions = {
+                        TeamRoleBadge(
+                            role = currentRole,
+                            modifier = Modifier.padding(end = 12.dp)
+                        )
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.background,
@@ -390,35 +414,41 @@ private fun AuthenticatedClinicalApp(
                 when (activeTab) {
                     MainTab.AGENDA -> {
                         val hasPatients = successState?.patients?.isNotEmpty() == true
-                        ExtendedFloatingActionButton(
-                            onClick = {
-                                if (hasPatients) openNewAppointmentForm(null)
-                                else openNewPatientForm()
-                            },
-                            icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                            text = {
-                                Text(
-                                    stringResource(
-                                        if (hasPatients) R.string.agenda_add_fab
-                                        else R.string.patients_add_fab
+                        val canShowFab = (hasPatients && currentRole.canManageAppointments) ||
+                            (!hasPatients && currentRole.canCreatePatient)
+                        if (canShowFab) {
+                            ExtendedFloatingActionButton(
+                                onClick = {
+                                    if (hasPatients) openNewAppointmentForm(null)
+                                    else openNewPatientForm()
+                                },
+                                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                                text = {
+                                    Text(
+                                        stringResource(
+                                            if (hasPatients) R.string.agenda_add_fab
+                                            else R.string.patients_add_fab
+                                        )
                                     )
-                                )
-                            },
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.testTag("add_appointment_fab")
-                        )
+                                },
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.testTag("add_appointment_fab")
+                            )
+                        }
                     }
 
                     MainTab.PATIENTS -> {
-                        ExtendedFloatingActionButton(
-                            onClick = openNewPatientForm,
-                            icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                            text = { Text(stringResource(R.string.patients_add_fab)) },
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.testTag("add_patient_fab")
-                        )
+                        if (currentRole.canCreatePatient) {
+                            ExtendedFloatingActionButton(
+                                onClick = openNewPatientForm,
+                                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                                text = { Text(stringResource(R.string.patients_add_fab)) },
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.testTag("add_patient_fab")
+                            )
+                        }
                     }
 
                     else -> Unit
@@ -503,31 +533,46 @@ private fun AuthenticatedClinicalApp(
                             ) { tab ->
                                 when (tab) {
                                     MainTab.AGENDA -> {
-                                        AgendaScreen(
-                                            patients = state.patients,
-                                            treatments = state.treatments,
-                                            appointments = state.appointments,
-                                            agendaDate = agendaDate,
-                                            agendaScope = agendaScope,
-                                            typeFilter = agendaTypeFilter,
-                                            machineFilter = agendaMachineFilter,
-                                            onSelectDate = viewModel::setAgendaDate,
-                                            onShiftDate = viewModel::shiftAgendaDate,
-                                            onSelectScope = viewModel::setAgendaScope,
-                                            onSelectTypeFilter = viewModel::setAgendaTypeFilter,
-                                            onSelectMachineFilter = viewModel::setAgendaMachineFilter,
-                                            onOpenPatient = viewModel::openPatient,
-                                            onAddAppointment = { openNewAppointmentForm(null) },
-                                            onEditAppointment = { appt ->
-                                                editingAppointment = appt
-                                                appointmentPreselectedPatientId = null
-                                                showAppointmentDialog = true
-                                            },
-                                            onUpdateStatus = viewModel::updateAppointmentStatus,
-                                            onDeleteAppointment = { appt ->
-                                                viewModel.deleteAppointment(appt.id)
+                                        Column(modifier = Modifier.fillMaxSize()) {
+                                            if (incomingInvites.isNotEmpty()) {
+                                                IncomingInvitesBanner(
+                                                    invites = incomingInvites,
+                                                    isBusy = isSaving,
+                                                    onAcceptInvite = viewModel::acceptInvite,
+                                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                                                )
                                             }
-                                        )
+                                            AgendaScreen(
+                                                patients = state.patients,
+                                                treatments = state.treatments,
+                                                appointments = state.appointments,
+                                                agendaDate = agendaDate,
+                                                agendaScope = agendaScope,
+                                                typeFilter = agendaTypeFilter,
+                                                machineFilter = agendaMachineFilter,
+                                                onSelectDate = viewModel::setAgendaDate,
+                                                onShiftDate = viewModel::shiftAgendaDate,
+                                                onSelectScope = viewModel::setAgendaScope,
+                                                onSelectTypeFilter = viewModel::setAgendaTypeFilter,
+                                                onSelectMachineFilter = viewModel::setAgendaMachineFilter,
+                                                onOpenPatient = viewModel::openPatient,
+                                                onAddAppointment = { openNewAppointmentForm(null) },
+                                                onEditAppointment = { appt ->
+                                                    editingAppointment = appt
+                                                    appointmentPreselectedPatientId = null
+                                                    showAppointmentDialog = true
+                                                },
+                                                onUpdateStatus = viewModel::updateAppointmentStatus,
+                                                onDeleteAppointment = { appt ->
+                                                    viewModel.deleteAppointment(appt.id)
+                                                },
+                                                canCreateAppointment = currentRole.canManageAppointments,
+                                                canEditAppointment = currentRole.canManageAppointments,
+                                                canDeleteAppointment = currentRole.canDeleteAppointment,
+                                                canUpdateStatus = currentRole.canUpdateAppointmentStatus,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
                                     }
 
                                     MainTab.PATIENTS -> {
@@ -540,7 +585,8 @@ private fun AuthenticatedClinicalApp(
                                             onFilterChange = viewModel::setPatientFilter,
                                             onCycleSort = viewModel::cyclePatientSort,
                                             onPatientClick = viewModel::openPatient,
-                                            onAddPatientClick = openNewPatientForm
+                                            onAddPatientClick = openNewPatientForm,
+                                            canCreatePatient = currentRole.canCreatePatient
                                         )
                                     }
 
@@ -551,7 +597,8 @@ private fun AuthenticatedClinicalApp(
                                             selectedTechnique = techniqueFilter,
                                             onSelectTechnique = viewModel::setTechniqueFilter,
                                             onOpenPatient = viewModel::openPatient,
-                                            onLogSessionToday = viewModel::logSession
+                                            onLogSessionToday = viewModel::logSession,
+                                            canLogSession = currentRole.canEditTreatmentManualProgress
                                         )
                                     }
 
@@ -562,6 +609,22 @@ private fun AuthenticatedClinicalApp(
                                             appointments = state.appointments,
                                             userName = userName,
                                             userEmail = userEmail,
+                                            currentUserId = currentUserId,
+                                            workspace = activeWorkspace,
+                                            currentRole = currentRole,
+                                            members = teamMembers,
+                                            incomingInvites = incomingInvites,
+                                            sentInvites = sentInvites,
+                                            hasLegacyData = hasLegacyData,
+                                            isSaving = isSaving,
+                                            isMigrating = isMigrating,
+                                            onRenameWorkspace = viewModel::renameWorkspace,
+                                            onInviteMember = viewModel::inviteTeamMember,
+                                            onRevokeInvite = viewModel::revokeInvite,
+                                            onAcceptInvite = viewModel::acceptInvite,
+                                            onUpdateMemberRole = viewModel::updateMemberRole,
+                                            onRemoveMember = viewModel::removeMember,
+                                            onMigrateLegacyData = viewModel::migrateLegacyPersonalData,
                                             onSignOut = {
                                                 signOutUser(
                                                     credentialManager = credentialManager,

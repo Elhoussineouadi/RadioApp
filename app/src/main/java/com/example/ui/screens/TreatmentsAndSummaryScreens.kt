@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.MedicalServices
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -38,7 +39,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,13 +59,24 @@ import com.example.data.AppointmentStatus
 import com.example.data.CareStage
 import com.example.data.ClinicalDateUtils
 import com.example.data.Patient
+import com.example.data.TeamRole
 import com.example.data.Treatment
+import com.example.data.Workspace
+import com.example.data.WorkspaceInvite
+import com.example.data.WorkspaceMember
+import com.example.export.ClinicalReportFormatter
+import com.example.export.ClinicalReportPdfGenerator
+import com.example.export.ServiceReportSnapshot
 import com.example.ui.components.ClinicalHeroSurface
 import com.example.ui.components.CompactKpiTile
 import com.example.ui.components.DoseArcGauge
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.ExportReportSheet
 import com.example.ui.components.FractionProgressBar
+import com.example.ui.components.IncomingInvitesBanner
 import com.example.ui.components.StatusPill
+import com.example.ui.components.TeamManagementCard
+import com.example.ui.components.TeamRoleBadge
 import com.example.ui.components.TechniqueBadge
 import com.example.ui.components.techniqueColors
 import com.example.ui.theme.ClinicalMonoMedium
@@ -75,6 +90,7 @@ fun TreatmentsOverviewScreen(
     onSelectTechnique: (String?) -> Unit,
     onOpenPatient: (String) -> Unit,
     onLogSessionToday: (Treatment) -> Unit,
+    canLogSession: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val patientMap = remember(patients) { patients.associateBy { it.id } }
@@ -224,7 +240,7 @@ fun TreatmentsOverviewScreen(
                                 isCompleted = isDone
                             )
 
-                            if (!isDone) {
+                            if (!isDone && canLogSession) {
                                 Button(
                                     onClick = { onLogSessionToday(treatment) },
                                     shape = MaterialTheme.shapes.small,
@@ -257,10 +273,49 @@ fun ClinicalSummaryScreen(
     appointments: List<Appointment>,
     userName: String?,
     userEmail: String?,
+    currentUserId: String,
+    workspace: Workspace?,
+    currentRole: TeamRole,
+    members: List<WorkspaceMember>,
+    incomingInvites: List<WorkspaceInvite>,
+    sentInvites: List<WorkspaceInvite>,
+    hasLegacyData: Boolean,
+    isSaving: Boolean,
+    isMigrating: Boolean,
+    onRenameWorkspace: (String) -> Unit,
+    onInviteMember: (String, TeamRole, (Boolean) -> Unit) -> Unit,
+    onRevokeInvite: (String) -> Unit,
+    onAcceptInvite: (WorkspaceInvite) -> Unit,
+    onUpdateMemberRole: (WorkspaceMember, TeamRole) -> Unit,
+    onRemoveMember: (WorkspaceMember) -> Unit,
+    onMigrateLegacyData: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showExportSheet by remember { mutableStateOf(false) }
     val todayIso = remember { ClinicalDateUtils.todayIso() }
+
+    if (showExportSheet) {
+        val snapshot = remember(patients, treatments, appointments, userName) {
+            ServiceReportSnapshot(
+                patients = patients,
+                treatments = treatments,
+                appointments = appointments,
+                generatedBy = userName
+            )
+        }
+        val formattedText = remember(snapshot) {
+            ClinicalReportFormatter.formatServiceReportText(snapshot)
+        }
+        ExportReportSheet(
+            title = stringResource(R.string.export_service_sheet_title),
+            subject = "Rapport d'activité Radiothérapie — ${ClinicalDateUtils.formatDisplayDate(todayIso)}",
+            fileBaseName = ClinicalReportFormatter.serviceFileBaseName(),
+            formattedText = formattedText,
+            generatePdfBytes = { ClinicalReportPdfGenerator.generateServicePdfBytes(snapshot) },
+            onDismiss = { showExportSheet = false }
+        )
+    }
     val totalPatients = patients.size
     val totalTreatments = treatments.size
     val completedTreatments = remember(treatments) { treatments.count { it.completedStatus() } }
@@ -367,6 +422,25 @@ fun ClinicalSummaryScreen(
                 }
             }
 
+            item(key = "summary_export_action") {
+                Button(
+                    onClick = { showExportSheet = true },
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("service_export_report_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PictureAsPdf,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(text = stringResource(R.string.export_service_button))
+                }
+            }
+
             item(key = "summary_kpis_today") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -455,6 +529,33 @@ fun ClinicalSummaryScreen(
                 )
             }
 
+            item(key = "team_incoming_invites") {
+                IncomingInvitesBanner(
+                    invites = incomingInvites,
+                    isBusy = isSaving,
+                    onAcceptInvite = onAcceptInvite
+                )
+            }
+
+            item(key = "team_management_card") {
+                TeamManagementCard(
+                    workspace = workspace,
+                    currentUserId = currentUserId,
+                    currentRole = currentRole,
+                    members = members,
+                    sentInvites = sentInvites,
+                    hasLegacyData = hasLegacyData,
+                    isSaving = isSaving,
+                    isMigrating = isMigrating,
+                    onRenameWorkspace = onRenameWorkspace,
+                    onInviteMember = onInviteMember,
+                    onRevokeInvite = onRevokeInvite,
+                    onUpdateMemberRole = onUpdateMemberRole,
+                    onRemoveMember = onRemoveMember,
+                    onMigrateLegacyData = onMigrateLegacyData
+                )
+            }
+
             item(key = "account_card") {
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
@@ -507,6 +608,7 @@ fun ClinicalSummaryScreen(
                                     )
                                 }
                             }
+                            TeamRoleBadge(role = currentRole)
                         }
 
                         OutlinedButton(

@@ -2,12 +2,12 @@
   "entities": {
     "Patient": {
       "title": "Patient",
-      "description": "Radiotherapy patient clinical & administrative record owned by a department clinician/secretary.",
+      "description": "Radiotherapy patient clinical & administrative record owned by a user (legacy) or shared within a team workspace.",
       "type": "object",
       "properties": {
         "userId": {
           "type": "string",
-          "description": "Authenticated owner UID matching the parent user path."
+          "description": "Creator UID (immutable after creation)."
         },
         "nom": {
           "type": "string",
@@ -58,11 +58,11 @@
       "properties": {
         "userId": {
           "type": "string",
-          "description": "Authenticated owner UID matching the parent user path."
+          "description": "Creator UID (immutable after creation)."
         },
         "patientId": {
           "type": "string",
-          "description": "Parent patient document ID in /users/{userId}/patients/{patientId}."
+          "description": "Parent patient document ID."
         },
         "localisation": {
           "type": "string",
@@ -129,16 +129,16 @@
     },
     "Appointment": {
       "title": "Appointment",
-      "description": "Scheduled radiotherapy department appointment managed by the secretary (session, simulation CT, consultation, dosimetry, follow-up).",
+      "description": "Scheduled radiotherapy department appointment (session, simulation CT, consultation, dosimetry, follow-up).",
       "type": "object",
       "properties": {
         "userId": {
           "type": "string",
-          "description": "Authenticated owner UID matching the parent user path."
+          "description": "Creator UID (immutable after creation)."
         },
         "patientId": {
           "type": "string",
-          "description": "Parent patient document ID in /users/{userId}/patients/{patientId}."
+          "description": "Parent patient document ID."
         },
         "treatmentId": {
           "type": "string",
@@ -164,11 +164,11 @@
         "status": {
           "type": "string",
           "enum": ["PLANIFIE", "CONFIRME", "ARRIVE", "TERMINE", "ABSENT", "ANNULE"],
-          "description": "Live secretary tracking status for the appointment."
+          "description": "Live tracking status for the appointment."
         },
         "notes": {
           "type": "string",
-          "description": "Optional preparation instructions or secretary remarks, up to 500 characters."
+          "description": "Optional preparation instructions or remarks, up to 500 characters."
         },
         "createdAt": {
           "type": "string",
@@ -194,20 +194,128 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile storing the active shared workspace pointer.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "activeWorkspaceId": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "activeWorkspaceId", "updatedAt"]
+    },
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Shared radiotherapy team workspace grouping patients, treatments, appointments, and members.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Department or team name, 1 to 80 characters." },
+        "ownerUid": { "type": "string", "description": "UID of the initial Admin creator." },
+        "ownerEmail": { "type": "string", "description": "Lowercase email of the workspace owner." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "ownerUid", "ownerEmail", "createdAt", "updatedAt"]
+    },
+    "WorkspaceMember": {
+      "title": "WorkspaceMember",
+      "description": "Team member role assignment inside a shared radiotherapy workspace.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": {
+          "type": "string",
+          "enum": ["ADMIN", "DOCTOR", "SECRETARY", "TECHNICIAN", "VIEWER"],
+          "description": "Role-based access level enforced by Firestore rules and UI."
+        },
+        "inviteId": { "type": "string", "description": "ID of the accepted invite doc, or empty for owner bootstrap." },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "inviteId", "joinedAt", "updatedAt"]
+    },
+    "WorkspaceInvite": {
+      "title": "WorkspaceInvite",
+      "description": "Pending, accepted, or revoked email invitation granting a specific role in a shared workspace.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string" },
+        "workspaceName": { "type": "string" },
+        "workspaceOwnerUid": { "type": "string" },
+        "email": { "type": "string", "description": "Normalized lowercase invitee email." },
+        "role": {
+          "type": "string",
+          "enum": ["ADMIN", "DOCTOR", "SECRETARY", "TECHNICIAN", "VIEWER"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "ACCEPTED", "REVOKED"]
+        },
+        "invitedByUid": { "type": "string" },
+        "invitedByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "workspaceId",
+        "workspaceName",
+        "workspaceOwnerUid",
+        "email",
+        "role",
+        "status",
+        "invitedByUid",
+        "invitedByName",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/users/{userId}/patients/{patientId}": {
       "schema": { "$ref": "#/entities/Patient" },
-      "description": "User-scoped radiotherapy patient records."
+      "description": "Legacy single-user radiotherapy patient records (preserved for migration)."
     },
     "/users/{userId}/treatments/{treatmentId}": {
       "schema": { "$ref": "#/entities/Treatment" },
-      "description": "User-scoped radiotherapy treatment localizations linked to a patientId."
+      "description": "Legacy single-user radiotherapy treatment localizations."
     },
     "/users/{userId}/appointments/{appointmentId}": {
       "schema": { "$ref": "#/entities/Appointment" },
-      "description": "User-scoped radiotherapy department appointments linked to a patientId."
+      "description": "Legacy single-user radiotherapy appointments."
+    },
+    "/userProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile storing active shared workspace selection."
+    },
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Shared radiotherapy department team workspace."
+    },
+    "/workspaces/{workspaceId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/WorkspaceMember" },
+      "description": "Trusted RBAC membership documents."
+    },
+    "/workspaces/{workspaceId}/patients/{patientId}": {
+      "schema": { "$ref": "#/entities/Patient" },
+      "description": "Shared team radiotherapy patient records."
+    },
+    "/workspaces/{workspaceId}/treatments/{treatmentId}": {
+      "schema": { "$ref": "#/entities/Treatment" },
+      "description": "Shared team radiotherapy treatment courses."
+    },
+    "/workspaces/{workspaceId}/appointments/{appointmentId}": {
+      "schema": { "$ref": "#/entities/Appointment" },
+      "description": "Shared team radiotherapy schedule appointments."
+    },
+    "/workspaceInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/WorkspaceInvite" },
+      "description": "Email-based workspace invitations with role binding."
     }
   }
 }

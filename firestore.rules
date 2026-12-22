@@ -6,6 +6,7 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // ─── Core Auth & Validation Helpers ───────────────────────────────────────
     function isSignedIn() {
       return request.auth != null;
     }
@@ -14,12 +15,30 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function hasVerifiedEmail() {
+      return isSignedIn() &&
+             request.auth.token.email is string &&
+             request.auth.token.email_verified == true;
+    }
+
+    function authEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function isValidOptionalId(id) {
       return id is string && (id.size() == 0 || isValidId(id));
+    }
+
+    function isValidEmail(val) {
+      return val is string &&
+             val.size() >= 5 &&
+             val.size() <= 120 &&
+             val == val.lower() &&
+             val.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
     }
 
     function incoming() {
@@ -42,10 +61,51 @@ service cloud.firestore {
       return val is string && val.size() == 5 && val.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$');
     }
 
-    function isValidPatient(data, userId) {
-      return data.userId is string &&
-             data.userId == userId &&
-             data.userId == request.auth.uid &&
+    function isValidRole(role) {
+      return role is string && role in ['ADMIN', 'DOCTOR', 'SECRETARY', 'TECHNICIAN', 'VIEWER'];
+    }
+
+    // ─── Workspace RBAC Helpers (Firestore-backed, zero custom claims) ───────
+    function workspacePath(workspaceId) {
+      return /databases/$(database)/documents/workspaces/$(workspaceId);
+    }
+
+    function memberPath(workspaceId, uid) {
+      return /databases/$(database)/documents/workspaces/$(workspaceId)/members/$(uid);
+    }
+
+    function invitePath(inviteId) {
+      return /databases/$(database)/documents/workspaceInvites/$(inviteId);
+    }
+
+    function isWorkspaceMember(workspaceId) {
+      return isSignedIn() &&
+             isValidId(workspaceId) &&
+             exists(memberPath(workspaceId, request.auth.uid));
+    }
+
+    function memberRole(workspaceId) {
+      return get(memberPath(workspaceId, request.auth.uid)).data.role;
+    }
+
+    function isWorkspaceAdmin(workspaceId) {
+      return isWorkspaceMember(workspaceId) && memberRole(workspaceId) == 'ADMIN';
+    }
+
+    function hasAnyRole(workspaceId, roles) {
+      return isWorkspaceMember(workspaceId) && (memberRole(workspaceId) in roles);
+    }
+
+    function isWorkspaceOwner(workspaceId) {
+      return isSignedIn() &&
+             isValidId(workspaceId) &&
+             exists(workspacePath(workspaceId)) &&
+             get(workspacePath(workspaceId)).data.ownerUid == request.auth.uid;
+    }
+
+    // ─── Entity Validators ────────────────────────────────────────────────────
+    function isValidPatientFields(data) {
+      return data.userId is string && isValidId(data.userId) &&
              data.nom is string && data.nom.size() >= 1 && data.nom.size() <= 80 &&
              data.prenom is string && data.prenom.size() >= 1 && data.prenom.size() <= 80 &&
              data.origine is string && data.origine.size() <= 100 &&
@@ -57,10 +117,14 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
-    function isValidTreatment(data, userId) {
-      return data.userId is string &&
-             data.userId == userId &&
+    function isValidPatient(data, userId) {
+      return data.userId == userId &&
              data.userId == request.auth.uid &&
+             isValidPatientFields(data);
+    }
+
+    function isValidTreatmentFields(data) {
+      return data.userId is string && isValidId(data.userId) &&
              isValidId(data.patientId) &&
              data.localisation is string && data.localisation.size() >= 1 && data.localisation.size() <= 120 &&
              data.technique is string && data.technique.size() >= 1 && data.technique.size() <= 60 &&
@@ -77,10 +141,14 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
-    function isValidAppointment(data, userId) {
-      return data.userId is string &&
-             data.userId == userId &&
+    function isValidTreatment(data, userId) {
+      return data.userId == userId &&
              data.userId == request.auth.uid &&
+             isValidTreatmentFields(data);
+    }
+
+    function isValidAppointmentFields(data) {
+      return data.userId is string && isValidId(data.userId) &&
              isValidId(data.patientId) &&
              isValidOptionalId(data.treatmentId) &&
              isValidIsoDate(data.date) &&
@@ -93,6 +161,300 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidAppointment(data, userId) {
+      return data.userId == userId &&
+             data.userId == request.auth.uid &&
+             isValidAppointmentFields(data);
+    }
+
+    // ─── Private User Profile (Active Workspace Pointer) ──────────────────────
+    match /userProfiles/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['uid', 'email', 'displayName', 'activeWorkspaceId', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'email', 'displayName', 'activeWorkspaceId', 'updatedAt']) &&
+                       incoming().uid == userId &&
+                       incoming().email is string && incoming().email.size() <= 120 &&
+                       incoming().displayName is string && incoming().displayName.size() <= 100 &&
+                       isValidOptionalId(incoming().activeWorkspaceId) &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().uid == existing().uid &&
+                       incoming().email is string && incoming().email.size() <= 120 &&
+                       incoming().displayName is string && incoming().displayName.size() <= 100 &&
+                       isValidOptionalId(incoming().activeWorkspaceId) &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'activeWorkspaceId', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+    }
+
+    // ─── Shared Team Workspaces ────────────────────────────────────────────────
+    match /workspaces/{workspaceId} {
+      allow get: if isValidId(workspaceId) && (isWorkspaceOwner(workspaceId) || isWorkspaceMember(workspaceId));
+      allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(workspaceId) &&
+                       incoming().keys().hasAll(['name', 'ownerUid', 'ownerEmail', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'ownerUid', 'ownerEmail', 'createdAt', 'updatedAt']) &&
+                       incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 80 &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().ownerEmail is string && incoming().ownerEmail.size() <= 120 &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      allow update: if isWorkspaceAdmin(workspaceId) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().ownerEmail == existing().ownerEmail &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 80 &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']);
+
+      allow delete: if isSignedIn() &&
+                       isValidId(workspaceId) &&
+                       existing().ownerUid == request.auth.uid;
+
+      // Members subcollection (Trusted RBAC source of truth)
+      match /members/{memberUid} {
+        allow get: if isValidId(workspaceId) && isValidId(memberUid) &&
+                      (isOwner(memberUid) || isWorkspaceMember(workspaceId));
+        allow list: if isWorkspaceMember(workspaceId);
+
+        allow create: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(memberUid) &&
+                         incoming().keys().hasAll(['uid', 'email', 'displayName', 'role', 'inviteId', 'joinedAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['uid', 'email', 'displayName', 'role', 'inviteId', 'joinedAt', 'updatedAt']) &&
+                         incoming().uid == memberUid &&
+                         incoming().email is string && incoming().email.size() <= 120 &&
+                         incoming().displayName is string && incoming().displayName.size() <= 100 &&
+                         isValidRole(incoming().role) &&
+                         isValidOptionalId(incoming().inviteId) &&
+                         incoming().joinedAt is timestamp && incoming().joinedAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         (
+                           // Case 1: Workspace creator bootstrapping themselves as initial ADMIN
+                           (
+                             memberUid == request.auth.uid &&
+                             incoming().role == 'ADMIN' &&
+                             incoming().inviteId == '' &&
+                             isWorkspaceOwner(workspaceId)
+                           ) ||
+                           // Case 2: Invited user accepting a matching PENDING invite with verified email
+                           (
+                             memberUid == request.auth.uid &&
+                             hasVerifiedEmail() &&
+                             isValidId(incoming().inviteId) &&
+                             exists(invitePath(incoming().inviteId)) &&
+                             get(invitePath(incoming().inviteId)).data.workspaceId == workspaceId &&
+                             get(invitePath(incoming().inviteId)).data.status == 'PENDING' &&
+                             get(invitePath(incoming().inviteId)).data.email == authEmailLower() &&
+                             incoming().email.lower() == authEmailLower() &&
+                             incoming().role == get(invitePath(incoming().inviteId)).data.role
+                           )
+                         );
+
+        allow update: if isWorkspaceAdmin(workspaceId) &&
+                         isValidId(memberUid) &&
+                         incoming().uid == existing().uid &&
+                         incoming().email == existing().email &&
+                         incoming().inviteId == existing().inviteId &&
+                         incoming().joinedAt == existing().joinedAt &&
+                         incoming().displayName is string && incoming().displayName.size() <= 100 &&
+                         isValidRole(incoming().role) &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName', 'updatedAt']) &&
+                         // Protect workspace owner from being demoted
+                         (memberUid != get(workspacePath(workspaceId)).data.ownerUid || incoming().role == 'ADMIN');
+
+        allow delete: if isValidId(workspaceId) &&
+                         isValidId(memberUid) &&
+                         memberUid != get(workspacePath(workspaceId)).data.ownerUid &&
+                         (isWorkspaceAdmin(workspaceId) || isOwner(memberUid));
+      }
+
+      // Shared Patients
+      match /patients/{patientId} {
+        allow list: if isWorkspaceMember(workspaceId);
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(patientId);
+
+        allow create: if hasAnyRole(workspaceId, ['ADMIN', 'DOCTOR', 'SECRETARY']) &&
+                         isValidId(patientId) &&
+                         incoming().keys().hasAll(['userId', 'nom', 'prenom', 'origine', 'dossierNumber', 'notes', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'nom', 'prenom', 'origine', 'dossierNumber', 'phone', 'careStage', 'notes', 'createdAt', 'updatedAt']) &&
+                         incoming().userId == request.auth.uid &&
+                         isValidPatientFields(incoming());
+
+        allow update: if hasAnyRole(workspaceId, ['ADMIN', 'DOCTOR', 'SECRETARY']) &&
+                         isValidId(patientId) &&
+                         isValidPatientFields(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['nom', 'prenom', 'origine', 'dossierNumber', 'phone', 'careStage', 'notes', 'updatedAt']);
+
+        allow delete: if isWorkspaceAdmin(workspaceId) && isValidId(patientId);
+      }
+
+      // Shared Treatments
+      match /treatments/{treatmentId} {
+        allow list: if isWorkspaceMember(workspaceId);
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(treatmentId);
+
+        allow create: if hasAnyRole(workspaceId, ['ADMIN', 'DOCTOR']) &&
+                         isValidId(treatmentId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'patientId', 'localisation', 'technique',
+                           'doseTotalGy', 'fractionsCompleted', 'fractionsPlanned',
+                           'startDate', 'endDate', 'sessionDates', 'notes',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'patientId', 'localisation', 'technique',
+                           'doseTotalGy', 'fractionsCompleted', 'fractionsPlanned',
+                           'startDate', 'endDate', 'sessionDates', 'notes',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().userId == request.auth.uid &&
+                         isValidTreatmentFields(incoming()) &&
+                         exists(/databases/$(database)/documents/workspaces/$(workspaceId)/patients/$(incoming().patientId));
+
+        allow update: if isValidId(treatmentId) &&
+                         isValidTreatmentFields(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().patientId == existing().patientId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           (
+                             hasAnyRole(workspaceId, ['ADMIN', 'DOCTOR', 'TECHNICIAN', 'SECRETARY']) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['fractionsCompleted', 'sessionDates', 'endDate', 'updatedAt'])
+                           ) ||
+                           (
+                             hasAnyRole(workspaceId, ['ADMIN', 'DOCTOR']) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'localisation', 'technique', 'doseTotalGy',
+                               'fractionsCompleted', 'fractionsPlanned',
+                               'startDate', 'endDate', 'sessionDates', 'notes', 'updatedAt'
+                             ])
+                           )
+                         );
+
+        allow delete: if isWorkspaceAdmin(workspaceId) && isValidId(treatmentId);
+      }
+
+      // Shared Appointments
+      match /appointments/{appointmentId} {
+        allow list: if isWorkspaceMember(workspaceId);
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(appointmentId);
+
+        allow create: if hasAnyRole(workspaceId, ['ADMIN', 'DOCTOR', 'SECRETARY']) &&
+                         isValidId(appointmentId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'patientId', 'treatmentId', 'date', 'timeSlot',
+                           'type', 'machineOrRoom', 'status', 'notes',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'patientId', 'treatmentId', 'date', 'timeSlot',
+                           'type', 'machineOrRoom', 'status', 'notes',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().userId == request.auth.uid &&
+                         isValidAppointmentFields(incoming()) &&
+                         exists(/databases/$(database)/documents/workspaces/$(workspaceId)/patients/$(incoming().patientId));
+
+        allow update: if isValidId(appointmentId) &&
+                         isValidAppointmentFields(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().patientId == existing().patientId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           (
+                             hasAnyRole(workspaceId, ['ADMIN', 'DOCTOR', 'SECRETARY', 'TECHNICIAN']) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                           ) ||
+                           (
+                             hasAnyRole(workspaceId, ['ADMIN', 'DOCTOR', 'SECRETARY']) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'treatmentId', 'date', 'timeSlot', 'type',
+                               'machineOrRoom', 'status', 'notes', 'updatedAt'
+                             ])
+                           )
+                         );
+
+        allow delete: if hasAnyRole(workspaceId, ['ADMIN', 'DOCTOR', 'SECRETARY']) && isValidId(appointmentId);
+      }
+    }
+
+    // ─── Workspace Email Invitations (auto-ID, zero @/. in doc IDs) ──────────
+    match /workspaceInvites/{inviteId} {
+      allow get: if isValidId(inviteId) && isSignedIn() && (
+        (hasVerifiedEmail() && existing().email == authEmailLower()) ||
+        existing().invitedByUid == request.auth.uid ||
+        existing().workspaceOwnerUid == request.auth.uid ||
+        isWorkspaceAdmin(existing().workspaceId)
+      );
+
+      // Zero get()/exists() inside allow list for predictable query cost
+      allow list: if isSignedIn() && (
+        (hasVerifiedEmail() && resource.data.email == authEmailLower()) ||
+        resource.data.invitedByUid == request.auth.uid ||
+        resource.data.workspaceOwnerUid == request.auth.uid
+      );
+
+      allow create: if isValidId(inviteId) &&
+                       incoming().keys().hasAll([
+                         'workspaceId', 'workspaceName', 'workspaceOwnerUid',
+                         'email', 'role', 'status', 'invitedByUid', 'invitedByName',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'workspaceId', 'workspaceName', 'workspaceOwnerUid',
+                         'email', 'role', 'status', 'invitedByUid', 'invitedByName',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isWorkspaceAdmin(incoming().workspaceId) &&
+                       incoming().workspaceOwnerUid == get(workspacePath(incoming().workspaceId)).data.ownerUid &&
+                       incoming().workspaceName is string && incoming().workspaceName.size() >= 1 && incoming().workspaceName.size() <= 80 &&
+                       isValidEmail(incoming().email) &&
+                       isValidRole(incoming().role) &&
+                       incoming().status == 'PENDING' &&
+                       incoming().invitedByUid == request.auth.uid &&
+                       incoming().invitedByName is string && incoming().invitedByName.size() <= 100 &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      allow update: if isValidId(inviteId) &&
+                       existing().status == 'PENDING' &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+                       (
+                         (
+                           hasVerifiedEmail() &&
+                           existing().email == authEmailLower() &&
+                           incoming().status == 'ACCEPTED'
+                         ) ||
+                         (
+                           (isWorkspaceAdmin(existing().workspaceId) ||
+                            existing().invitedByUid == request.auth.uid ||
+                            existing().workspaceOwnerUid == request.auth.uid) &&
+                           incoming().status == 'REVOKED'
+                         )
+                       );
+
+      allow delete: if isValidId(inviteId) &&
+                       (isWorkspaceAdmin(existing().workspaceId) ||
+                        existing().invitedByUid == request.auth.uid ||
+                        existing().workspaceOwnerUid == request.auth.uid);
+    }
+
+    // ─── Legacy Single-User Records (Preserved for safe one-tap migration) ───
     match /users/{userId}/patients/{patientId} {
       allow list: if isOwner(userId);
       allow get: if isOwner(userId) && isValidId(patientId);

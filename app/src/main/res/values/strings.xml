@@ -162,6 +162,48 @@
     <string name="summary_sign_out">Se déconnecter</string>
     <string name="summary_no_data">Ajoutez des données pour afficher les indicateurs du service.</string>
 
+    <!-- Export & PDF Reports -->
+    <string name="export_patient_button">Exporter la fiche (Texte / PDF)</string>
+    <string name="export_patient_sheet_title">Exporter la fiche patient</string>
+    <string name="export_service_button">Exporter le rapport du service</string>
+    <string name="export_service_sheet_title">Exporter le rapport du service</string>
+    <string name="export_section_pdf">Rapport PDF mis en page</string>
+    <string name="export_section_text">Résumé texte formaté</string>
+    <string name="export_share_pdf">Partager le PDF</string>
+    <string name="export_save_pdf">Enregistrer le PDF</string>
+    <string name="export_share_text">Partager le texte</string>
+    <string name="export_copy_text">Copier le texte</string>
+    <string name="export_save_text">Enregistrer (.txt)</string>
+    <string name="export_preview_label">Aperçu du texte formaté</string>
+    <string name="export_generating_pdf">Génération du PDF…</string>
+    <string name="export_pdf_saved">Rapport PDF enregistré.</string>
+    <string name="export_text_saved">Résumé texte enregistré.</string>
+    <string name="export_text_copied">Résumé copié dans le presse-papiers.</string>
+    <string name="export_error_generic">Impossible de générer l\u2019export.</string>
+
+    <!-- Team & Permissions -->
+    <string name="team_section_title">Équipe &amp; permissions</string>
+    <string name="team_incoming_invites_title">Invitation à rejoindre une équipe</string>
+    <string name="team_join_action">Rejoindre</string>
+    <string name="team_invite_button">Inviter un membre</string>
+    <string name="team_invite_dialog_title">Inviter un membre</string>
+    <string name="team_invite_dialog_subtitle">Le collègue doit se connecter avec cette même adresse Google pour rejoindre le service.</string>
+    <string name="team_invite_email_label">Adresse e-mail Google *</string>
+    <string name="team_invite_email_error">Entrez une adresse e-mail valide.</string>
+    <string name="team_invite_role_label">Rôle &amp; permissions</string>
+    <string name="team_send_invite">Envoyer</string>
+    <string name="team_pending_invites_title">Invitations en attente</string>
+    <string name="team_revoke_invite">Révoquer l\u2019invitation</string>
+    <string name="team_remove_member">Retirer le membre</string>
+    <string name="team_remove_confirm_title">Retirer ce membre de l\u2019équipe ?</string>
+    <string name="team_rename_title">Nom du service</string>
+    <string name="team_workspace_name_label">Nom affiché pour l\u2019équipe</string>
+    <string name="team_permissions_legend_title">Droits par rôle</string>
+    <string name="team_legacy_migration_body">Des anciens dossiers personnels ont été détectés sur votre compte. Importez-les dans l\u2019espace partagé de l\u2019équipe.</string>
+    <string name="team_migrate_action">Importer mes anciens dossiers</string>
+    <string name="team_migrating_label">Importation en cours…</string>
+    <string name="team_read_only_hint">Mode lecture seule</string>
+
     <!-- Common Actions -->
     <string name="action_save">Enregistrer</string>
     <string name="action_cancel">Annuler</string>

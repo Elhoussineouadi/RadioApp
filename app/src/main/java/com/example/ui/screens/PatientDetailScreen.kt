@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
@@ -70,7 +71,10 @@ import com.example.data.AppointmentStatus
 import com.example.data.ClinicalDateUtils
 import com.example.data.Patient
 import com.example.data.PatientWithTreatments
+import com.example.data.TeamRole
 import com.example.data.Treatment
+import com.example.export.ClinicalReportFormatter
+import com.example.export.ClinicalReportPdfGenerator
 import com.example.ui.components.CareStageBadge
 import com.example.ui.components.ClinicalDatePickerDialog
 import com.example.ui.components.ClinicalHeroSurface
@@ -78,12 +82,12 @@ import com.example.ui.components.CompactKpiTile
 import com.example.ui.components.DestructiveConfirmDialog
 import com.example.ui.components.DoseArcGauge
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.ExportReportSheet
 import com.example.ui.components.FractionProgressBar
 import com.example.ui.components.PatientMonogramAvatar
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TechniqueBadge
 import com.example.ui.components.dialPatientPhone
-import com.example.ui.components.sharePlainText
 import com.example.ui.theme.ClinicalMonoMedium
 import com.example.ui.theme.ClinicalMonoSmall
 
@@ -104,12 +108,14 @@ fun PatientDetailScreen(
     onScheduleAppointment: () -> Unit,
     onEditAppointment: (Appointment) -> Unit,
     onUpdateAppointmentStatus: (Appointment, AppointmentStatus, Treatment?) -> Unit,
-    onDeleteAppointment: (Appointment) -> Unit
+    onDeleteAppointment: (Appointment) -> Unit,
+    currentRole: TeamRole = TeamRole.ADMIN
 ) {
     BackHandler(onBack = onBack)
 
     val context = LocalContext.current
     var showDeletePatientConfirm by remember { mutableStateOf(false) }
+    var showExportSheet by remember { mutableStateOf(false) }
     var treatmentPendingDelete by remember { mutableStateOf<Treatment?>(null) }
     var appointmentPendingDelete by remember { mutableStateOf<Appointment?>(null) }
     var treatmentForDateLog by remember { mutableStateOf<Treatment?>(null) }
@@ -118,6 +124,18 @@ fun PatientDetailScreen(
     val treatmentMap = remember(entry.treatments) { entry.treatments.associateBy { it.id } }
     val sortedAppointments = remember(entry.appointments) {
         entry.appointments.sortedWith(compareByDescending<Appointment> { it.date }.thenByDescending { it.timeSlot })
+    }
+
+    if (showExportSheet) {
+        val formattedSummary = remember(entry) { ClinicalReportFormatter.formatPatientText(entry) }
+        ExportReportSheet(
+            title = stringResource(R.string.export_patient_sheet_title),
+            subject = "Fiche radiothérapie — ${patient.fullName()}",
+            fileBaseName = ClinicalReportFormatter.patientFileBaseName(patient),
+            formattedText = formattedSummary,
+            generatePdfBytes = { ClinicalReportPdfGenerator.generatePatientPdfBytes(entry) },
+            onDismiss = { showExportSheet = false }
+        )
     }
 
     if (showDeletePatientConfirm) {
@@ -198,14 +216,7 @@ fun PatientDetailScreen(
                 },
                 actions = {
                     IconButton(
-                        onClick = {
-                            sharePlainText(
-                                context = context,
-                                subject = "Fiche radiothérapie — ${patient.fullName()}",
-                                text = entry.toClinicalSummaryText(),
-                                chooserTitle = context.getString(R.string.detail_share_patient)
-                            )
-                        },
+                        onClick = { showExportSheet = true },
                         modifier = Modifier.testTag("detail_share_patient_button")
                     ) {
                         Icon(
@@ -214,26 +225,30 @@ fun PatientDetailScreen(
                             modifier = Modifier.size(21.dp)
                         )
                     }
-                    IconButton(
-                        onClick = { onEditPatient(patient) },
-                        modifier = Modifier.testTag("detail_edit_patient_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Edit,
-                            contentDescription = stringResource(R.string.detail_edit_patient),
-                            modifier = Modifier.size(21.dp)
-                        )
+                    if (currentRole.canEditPatient) {
+                        IconButton(
+                            onClick = { onEditPatient(patient) },
+                            modifier = Modifier.testTag("detail_edit_patient_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = stringResource(R.string.detail_edit_patient),
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
                     }
-                    IconButton(
-                        onClick = { showDeletePatientConfirm = true },
-                        modifier = Modifier.testTag("detail_delete_patient_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.DeleteOutline,
-                            contentDescription = stringResource(R.string.detail_delete_patient),
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(21.dp)
-                        )
+                    if (currentRole.canDeletePatient) {
+                        IconButton(
+                            onClick = { showDeletePatientConfirm = true },
+                            modifier = Modifier.testTag("detail_delete_patient_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteOutline,
+                                contentDescription = stringResource(R.string.detail_delete_patient),
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -243,14 +258,16 @@ fun PatientDetailScreen(
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = onAddTreatment,
-                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                text = { Text(stringResource(R.string.detail_add_treatment)) },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.testTag("add_treatment_fab")
-            )
+            if (currentRole.canCreateTreatment) {
+                ExtendedFloatingActionButton(
+                    onClick = onAddTreatment,
+                    icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                    text = { Text(stringResource(R.string.detail_add_treatment)) },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.testTag("add_treatment_fab")
+                )
+            }
         },
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
@@ -368,33 +385,35 @@ fun PatientDetailScreen(
                                         }
                                     }
                                 }
-                                Surface(
-                                    onClick = onScheduleAppointment,
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                    shape = MaterialTheme.shapes.small,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("detail_schedule_rdv_button")
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center,
-                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                if (currentRole.canManageAppointments) {
+                                    Surface(
+                                        onClick = onScheduleAppointment,
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        shape = MaterialTheme.shapes.small,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("detail_schedule_rdv_button")
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Event,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = stringResource(R.string.detail_schedule_rdv),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            maxLines = 1
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center,
+                                            modifier = Modifier.padding(horizontal = 12.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Event,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = stringResource(R.string.detail_schedule_rdv),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                maxLines = 1
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -443,6 +462,29 @@ fun PatientDetailScreen(
                     }
                 }
 
+                item(key = "patient_export_action") {
+                    OutlinedButton(
+                        onClick = { showExportSheet = true },
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("detail_export_report_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PictureAsPdf,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.export_patient_button),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
                 item(key = "patient_appointments_header") {
                     Row(
                         modifier = Modifier
@@ -456,14 +498,16 @@ fun PatientDetailScreen(
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onBackground
                         )
-                        TextButton(onClick = onScheduleAppointment) {
-                            Icon(
-                                imageVector = Icons.Filled.Add,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(stringResource(R.string.agenda_add_fab))
+                        if (currentRole.canManageAppointments) {
+                            TextButton(onClick = onScheduleAppointment) {
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(stringResource(R.string.agenda_add_fab))
+                            }
                         }
                     }
                 }
@@ -481,6 +525,9 @@ fun PatientDetailScreen(
                             hasConflict = false,
                             showDateBadge = true,
                             showPatientHeader = false,
+                            canEdit = currentRole.canManageAppointments,
+                            canDelete = currentRole.canDeleteAppointment,
+                            canUpdateStatus = currentRole.canUpdateAppointmentStatus,
                             onOpenPatient = null,
                             onUpdateStatus = { st -> onUpdateAppointmentStatus(appt, st, linked) },
                             onEdit = { onEditAppointment(appt) },
@@ -516,9 +563,9 @@ fun PatientDetailScreen(
                             icon = Icons.Filled.MedicalServices,
                             title = stringResource(R.string.detail_no_treatments_title),
                             subtitle = stringResource(R.string.detail_no_treatments_subtitle),
-                            actionLabel = stringResource(R.string.detail_add_treatment),
-                            actionIcon = Icons.Filled.Add,
-                            onAction = onAddTreatment
+                            actionLabel = if (currentRole.canCreateTreatment) stringResource(R.string.detail_add_treatment) else null,
+                            actionIcon = if (currentRole.canCreateTreatment) Icons.Filled.Add else null,
+                            onAction = if (currentRole.canCreateTreatment) onAddTreatment else null
                         )
                     }
                 } else {
@@ -528,6 +575,9 @@ fun PatientDetailScreen(
                     ) { treatment ->
                         TreatmentDetailCard(
                             treatment = treatment,
+                            canEditProtocol = currentRole.canEditTreatmentProtocol,
+                            canDelete = currentRole.canDeleteTreatment,
+                            canLogSession = currentRole.canEditTreatmentManualProgress,
                             onEdit = { onEditTreatment(treatment) },
                             onDelete = { treatmentPendingDelete = treatment },
                             onLogToday = { onLogSessionToday(treatment) },
@@ -545,6 +595,9 @@ fun PatientDetailScreen(
 @Composable
 private fun TreatmentDetailCard(
     treatment: Treatment,
+    canEditProtocol: Boolean,
+    canDelete: Boolean,
+    canLogSession: Boolean,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onLogToday: () -> Unit,
@@ -595,27 +648,31 @@ private fun TreatmentDetailCard(
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onEdit,
-                        modifier = Modifier.testTag("edit_treatment_${treatment.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Edit,
-                            contentDescription = stringResource(R.string.treatment_edit),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
+                    if (canEditProtocol) {
+                        IconButton(
+                            onClick = onEdit,
+                            modifier = Modifier.testTag("edit_treatment_${treatment.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = stringResource(R.string.treatment_edit),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier.testTag("delete_treatment_${treatment.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.DeleteOutline,
-                            contentDescription = stringResource(R.string.treatment_delete),
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(20.dp)
-                        )
+                    if (canDelete) {
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier.testTag("delete_treatment_${treatment.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteOutline,
+                                contentDescription = stringResource(R.string.treatment_delete),
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -703,65 +760,67 @@ private fun TreatmentDetailCard(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Button(
-                    onClick = onLogToday,
-                    enabled = !isDone,
-                    shape = MaterialTheme.shapes.small,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("log_session_today_${treatment.id}")
+            if (canLogSession) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.treatment_add_session_today),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                    Button(
+                        onClick = onLogToday,
+                        enabled = !isDone,
+                        shape = MaterialTheme.shapes.small,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("log_session_today_${treatment.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.treatment_add_session_today),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
 
-                OutlinedButton(
-                    onClick = onPickDate,
-                    enabled = !isDone,
-                    shape = MaterialTheme.shapes.small,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("log_session_date_${treatment.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.CalendarMonth,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.treatment_add_session_date),
-                        maxLines = 1
-                    )
-                }
+                    OutlinedButton(
+                        onClick = onPickDate,
+                        enabled = !isDone,
+                        shape = MaterialTheme.shapes.small,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("log_session_date_${treatment.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CalendarMonth,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.treatment_add_session_date),
+                            maxLines = 1
+                        )
+                    }
 
-                OutlinedIconButton(
-                    onClick = onDecrement,
-                    enabled = treatment.fractionsCompleted > 0L,
-                    modifier = Modifier.testTag("decrement_session_${treatment.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Remove,
-                        contentDescription = stringResource(R.string.treatment_decrement_session),
-                        modifier = Modifier.size(20.dp)
-                    )
+                    OutlinedIconButton(
+                        onClick = onDecrement,
+                        enabled = treatment.fractionsCompleted > 0L,
+                        modifier = Modifier.testTag("decrement_session_${treatment.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Remove,
+                            contentDescription = stringResource(R.string.treatment_decrement_session),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
 
@@ -782,20 +841,23 @@ private fun TreatmentDetailCard(
                         treatment.sessionDates.forEachIndexed { index, isoDate ->
                             InputChip(
                                 selected = false,
-                                onClick = { onRemoveDate(index) },
+                                onClick = { if (canLogSession) onRemoveDate(index) },
+                                enabled = canLogSession,
                                 label = {
                                     Text(
                                         text = "#${index + 1} · ${ClinicalDateUtils.formatShortDate(isoDate)}",
                                         style = ClinicalMonoSmall
                                     )
                                 },
-                                trailingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = "Retirer la date",
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
+                                trailingIcon = if (canLogSession) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Retirer la date",
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                } else null
                             )
                         }
                     }

@@ -103,6 +103,10 @@ fun AgendaScreen(
     onEditAppointment: (Appointment) -> Unit,
     onUpdateStatus: (Appointment, AppointmentStatus, Treatment?) -> Unit,
     onDeleteAppointment: (Appointment) -> Unit,
+    canCreateAppointment: Boolean = true,
+    canEditAppointment: Boolean = true,
+    canDeleteAppointment: Boolean = true,
+    canUpdateStatus: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     var calendarMode by rememberSaveable { mutableStateOf(CalendarDisplayMode.MONTH) }
@@ -405,9 +409,9 @@ fun AgendaScreen(
                         } else {
                             stringResource(R.string.agenda_empty_day_subtitle)
                         },
-                        actionLabel = if (patients.isNotEmpty()) stringResource(R.string.agenda_add_fab) else null,
-                        actionIcon = if (patients.isNotEmpty()) Icons.Filled.Add else null,
-                        onAction = if (patients.isNotEmpty()) onAddAppointment else null
+                        actionLabel = if (patients.isNotEmpty() && canCreateAppointment) stringResource(R.string.agenda_add_fab) else null,
+                        actionIcon = if (patients.isNotEmpty() && canCreateAppointment) Icons.Filled.Add else null,
+                        onAction = if (patients.isNotEmpty() && canCreateAppointment) onAddAppointment else null
                     )
                 }
             } else if (agendaScope == AgendaScope.DAY) {
@@ -425,6 +429,9 @@ fun AgendaScreen(
                         treatmentMap = treatmentMap,
                         conflictIds = conflictIds,
                         showDateBadge = false,
+                        canEdit = canEditAppointment,
+                        canDelete = canDeleteAppointment,
+                        canUpdateStatus = canUpdateStatus,
                         onOpenPatient = onOpenPatient,
                         onUpdateStatus = onUpdateStatus,
                         onEdit = onEditAppointment,
@@ -446,6 +453,9 @@ fun AgendaScreen(
                         treatmentMap = treatmentMap,
                         conflictIds = conflictIds,
                         showDateBadge = false,
+                        canEdit = canEditAppointment,
+                        canDelete = canDeleteAppointment,
+                        canUpdateStatus = canUpdateStatus,
                         onOpenPatient = onOpenPatient,
                         onUpdateStatus = onUpdateStatus,
                         onEdit = onEditAppointment,
@@ -459,6 +469,9 @@ fun AgendaScreen(
                     treatmentMap = treatmentMap,
                     conflictIds = conflictIds,
                     showDateBadge = true,
+                    canEdit = canEditAppointment,
+                    canDelete = canDeleteAppointment,
+                    canUpdateStatus = canUpdateStatus,
                     onOpenPatient = onOpenPatient,
                     onUpdateStatus = onUpdateStatus,
                     onEdit = onEditAppointment,
@@ -475,6 +488,9 @@ private fun LazyListScope.appointmentCardItems(
     treatmentMap: Map<String, Treatment>,
     conflictIds: Set<String>,
     showDateBadge: Boolean,
+    canEdit: Boolean,
+    canDelete: Boolean,
+    canUpdateStatus: Boolean,
     onOpenPatient: (String) -> Unit,
     onUpdateStatus: (Appointment, AppointmentStatus, Treatment?) -> Unit,
     onEdit: (Appointment) -> Unit,
@@ -495,6 +511,9 @@ private fun LazyListScope.appointmentCardItems(
             hasConflict = appointment.id in conflictIds,
             showDateBadge = showDateBadge,
             showPatientHeader = true,
+            canEdit = canEdit,
+            canDelete = canDelete,
+            canUpdateStatus = canUpdateStatus,
             onOpenPatient = { patient?.let { onOpenPatient(it.id) } },
             onUpdateStatus = { newStatus ->
                 onUpdateStatus(appointment, newStatus, linkedTreatment)
@@ -571,6 +590,9 @@ fun AppointmentCard(
     onUpdateStatus: (AppointmentStatus) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    canEdit: Boolean = true,
+    canDelete: Boolean = true,
+    canUpdateStatus: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -744,7 +766,7 @@ fun AppointmentCard(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             // Workflow status quick actions
-            if (status in setOf(AppointmentStatus.PLANIFIE, AppointmentStatus.CONFIRME, AppointmentStatus.ARRIVE)) {
+            if (canUpdateStatus && status in setOf(AppointmentStatus.PLANIFIE, AppointmentStatus.CONFIRME, AppointmentStatus.ARRIVE)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -881,27 +903,31 @@ fun AppointmentCard(
                         modifier = Modifier.size(20.dp)
                     )
                 }
-                IconButton(
-                    onClick = onEdit,
-                    modifier = Modifier.testTag("rdv_edit_${appointment.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Edit,
-                        contentDescription = stringResource(R.string.agenda_action_edit),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
+                if (canEdit) {
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier.testTag("rdv_edit_${appointment.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = stringResource(R.string.agenda_action_edit),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.testTag("rdv_delete_${appointment.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.DeleteOutline,
-                        contentDescription = stringResource(R.string.agenda_action_delete),
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(20.dp)
-                    )
+                if (canDelete) {
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.testTag("rdv_delete_${appointment.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteOutline,
+                            contentDescription = stringResource(R.string.agenda_action_delete),
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }

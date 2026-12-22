@@ -77,6 +77,7 @@ fun PatientsScreen(
     onCycleSort: () -> Unit,
     onPatientClick: (String) -> Unit,
     onAddPatientClick: () -> Unit,
+    canCreatePatient: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val totalPatients = items.size
@@ -276,9 +277,9 @@ fun PatientsScreen(
                         } else {
                             stringResource(R.string.patients_search_empty_subtitle)
                         },
-                        actionLabel = if (items.isEmpty()) stringResource(R.string.patients_add_fab) else null,
-                        actionIcon = if (items.isEmpty()) Icons.Filled.Add else null,
-                        onAction = if (items.isEmpty()) onAddPatientClick else null
+                        actionLabel = if (items.isEmpty() && canCreatePatient) stringResource(R.string.patients_add_fab) else null,
+                        actionIcon = if (items.isEmpty() && canCreatePatient) Icons.Filled.Add else null,
+                        onAction = if (items.isEmpty() && canCreatePatient) onAddPatientClick else null
                     )
                 }
             } else {

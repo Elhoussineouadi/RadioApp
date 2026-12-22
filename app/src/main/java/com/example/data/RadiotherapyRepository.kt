@@ -30,32 +30,28 @@ class RadiotherapyRepository(
         )
     )
 
-    private fun requireUserId(expectedUserId: String): String {
-        val uid = auth.currentUser?.uid
-            ?: throw IllegalStateException("Utilisateur non connecté.")
-        check(uid == expectedUserId) { "Session utilisateur modifiée." }
-        return uid
-    }
+    private fun requireSignedInUid(): String =
+        auth.currentUser?.uid ?: throw IllegalStateException("Utilisateur non connecté.")
 
-    private fun patientsCollection(uid: String): CollectionReference =
-        db.collection("users").document(uid).collection("patients")
+    private fun patientsCollection(workspaceId: String): CollectionReference =
+        db.collection("workspaces").document(workspaceId).collection("patients")
 
-    private fun treatmentsCollection(uid: String): CollectionReference =
-        db.collection("users").document(uid).collection("treatments")
+    private fun treatmentsCollection(workspaceId: String): CollectionReference =
+        db.collection("workspaces").document(workspaceId).collection("treatments")
 
-    private fun appointmentsCollection(uid: String): CollectionReference =
-        db.collection("users").document(uid).collection("appointments")
+    private fun appointmentsCollection(workspaceId: String): CollectionReference =
+        db.collection("workspaces").document(workspaceId).collection("appointments")
 
-    private fun <T : Any> observeUserCollection(
-        userId: String,
+    private fun <T : Any> observeWorkspaceCollection(
+        workspaceId: String,
         collectionName: String,
         clazz: Class<T>,
         sorter: (List<T>) -> List<T>
     ): Flow<List<T>> = flow {
-        val uid = requireUserId(userId)
-        val path = "users/$uid/$collectionName"
+        val uid = requireSignedInUid()
+        val path = "workspaces/$workspaceId/$collectionName"
         emitAll(
-            db.collection("users").document(uid).collection(collectionName)
+            db.collection("workspaces").document(workspaceId).collection(collectionName)
                 .snapshots()
                 .map { snapshot ->
                     sorter(snapshot.toObjects(clazz, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE))
@@ -181,38 +177,38 @@ class RadiotherapyRepository(
         )
     }
 
-    fun observePatients(userId: String): Flow<List<Patient>> =
-        observeUserCollection(
-            userId = userId,
+    fun observePatients(workspaceId: String): Flow<List<Patient>> =
+        observeWorkspaceCollection(
+            workspaceId = workspaceId,
             collectionName = "patients",
             clazz = Patient::class.java
         ) { list ->
             list.sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
         }
 
-    fun observeTreatments(userId: String): Flow<List<Treatment>> =
-        observeUserCollection(
-            userId = userId,
+    fun observeTreatments(workspaceId: String): Flow<List<Treatment>> =
+        observeWorkspaceCollection(
+            workspaceId = workspaceId,
             collectionName = "treatments",
             clazz = Treatment::class.java
         ) { list ->
             list.sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
         }
 
-    fun observeAppointments(userId: String): Flow<List<Appointment>> =
-        observeUserCollection(
-            userId = userId,
+    fun observeAppointments(workspaceId: String): Flow<List<Appointment>> =
+        observeWorkspaceCollection(
+            workspaceId = workspaceId,
             collectionName = "appointments",
             clazz = Appointment::class.java
         ) { list ->
             list.sortedWith(compareBy<Appointment> { it.date }.thenBy { it.timeSlot })
         }
 
-    suspend fun createPatient(userId: String, input: PatientInput): Result<String> =
-        runWrite(OperationType.CREATE, "users/$userId/patients") { setPath ->
-            val uid = requireUserId(userId)
+    suspend fun createPatient(workspaceId: String, input: PatientInput): Result<String> =
+        runWrite(OperationType.CREATE, "workspaces/$workspaceId/patients") { setPath ->
+            val uid = requireSignedInUid()
             val fields = validateAndBuildPatientFields(input)
-            val docRef = patientsCollection(uid).document()
+            val docRef = patientsCollection(workspaceId).document()
             setPath(docRef.path)
             val payload = fields + mapOf(
                 "userId" to uid,
@@ -224,49 +220,49 @@ class RadiotherapyRepository(
         }
 
     suspend fun updatePatient(
-        userId: String,
+        workspaceId: String,
         patientId: String,
         input: PatientInput
     ): Result<Unit> =
-        runWrite(OperationType.UPDATE, "users/$userId/patients/$patientId") { setPath ->
-            val uid = requireUserId(userId)
+        runWrite(OperationType.UPDATE, "workspaces/$workspaceId/patients/$patientId") { setPath ->
+            requireSignedInUid()
             require(patientId.isNotBlank()) { "Identifiant patient manquant." }
             val fields = validateAndBuildPatientFields(input)
-            val docRef = patientsCollection(uid).document(patientId)
+            val docRef = patientsCollection(workspaceId).document(patientId)
             setPath(docRef.path)
             docRef.update(fields + ("updatedAt" to FieldValue.serverTimestamp())).await()
         }
 
     suspend fun deletePatientWithRelated(
-        userId: String,
+        workspaceId: String,
         patientId: String,
         treatmentIds: List<String>,
         appointmentIds: List<String>
     ): Result<Unit> =
-        runWrite(OperationType.DELETE, "users/$userId/patients/$patientId") {
-            val uid = requireUserId(userId)
+        runWrite(OperationType.DELETE, "workspaces/$workspaceId/patients/$patientId") {
+            requireSignedInUid()
             require(patientId.isNotBlank()) { "Identifiant patient manquant." }
             val batch = db.batch()
             treatmentIds.filter { it.isNotBlank() }.forEach { trId ->
-                batch.delete(treatmentsCollection(uid).document(trId))
+                batch.delete(treatmentsCollection(workspaceId).document(trId))
             }
             appointmentIds.filter { it.isNotBlank() }.forEach { rdvId ->
-                batch.delete(appointmentsCollection(uid).document(rdvId))
+                batch.delete(appointmentsCollection(workspaceId).document(rdvId))
             }
-            batch.delete(patientsCollection(uid).document(patientId))
+            batch.delete(patientsCollection(workspaceId).document(patientId))
             batch.commit().await()
         }
 
     suspend fun createTreatment(
-        userId: String,
+        workspaceId: String,
         patientId: String,
         input: TreatmentInput
     ): Result<String> =
-        runWrite(OperationType.CREATE, "users/$userId/treatments") { setPath ->
-            val uid = requireUserId(userId)
+        runWrite(OperationType.CREATE, "workspaces/$workspaceId/treatments") { setPath ->
+            val uid = requireSignedInUid()
             require(patientId.isNotBlank()) { "Patient requis." }
             val fields = validateAndBuildTreatmentFields(input)
-            val docRef = treatmentsCollection(uid).document()
+            val docRef = treatmentsCollection(workspaceId).document()
             setPath(docRef.path)
             val payload = fields + mapOf(
                 "userId" to uid,
@@ -279,28 +275,28 @@ class RadiotherapyRepository(
         }
 
     suspend fun updateTreatment(
-        userId: String,
+        workspaceId: String,
         treatmentId: String,
         input: TreatmentInput
     ): Result<Unit> =
-        runWrite(OperationType.UPDATE, "users/$userId/treatments/$treatmentId") { setPath ->
-            val uid = requireUserId(userId)
+        runWrite(OperationType.UPDATE, "workspaces/$workspaceId/treatments/$treatmentId") { setPath ->
+            requireSignedInUid()
             require(treatmentId.isNotBlank()) { "Identifiant traitement manquant." }
             val fields = validateAndBuildTreatmentFields(input)
-            val docRef = treatmentsCollection(uid).document(treatmentId)
+            val docRef = treatmentsCollection(workspaceId).document(treatmentId)
             setPath(docRef.path)
             docRef.update(fields + ("updatedAt" to FieldValue.serverTimestamp())).await()
         }
 
     suspend fun updateTreatmentProgress(
-        userId: String,
+        workspaceId: String,
         treatment: Treatment,
         newFractionsCompleted: Long,
         newSessionDates: List<String>,
         newEndDate: String
     ): Result<Unit> =
-        runWrite(OperationType.UPDATE, "users/$userId/treatments/${treatment.id}") { setPath ->
-            val uid = requireUserId(userId)
+        runWrite(OperationType.UPDATE, "workspaces/$workspaceId/treatments/${treatment.id}") { setPath ->
+            requireSignedInUid()
             require(treatment.id.isNotBlank()) { "Identifiant traitement manquant." }
             val clampedFractions = newFractionsCompleted.coerceIn(0L, treatment.fractionsPlanned)
             val cleanSessions = newSessionDates
@@ -313,7 +309,7 @@ class RadiotherapyRepository(
                 "Date de fin invalide."
             }
 
-            val docRef = treatmentsCollection(uid).document(treatment.id)
+            val docRef = treatmentsCollection(workspaceId).document(treatment.id)
             setPath(docRef.path)
             docRef.update(
                 mapOf(
@@ -325,21 +321,21 @@ class RadiotherapyRepository(
             ).await()
         }
 
-    suspend fun deleteTreatment(userId: String, treatmentId: String): Result<Unit> =
-        runWrite(OperationType.DELETE, "users/$userId/treatments/$treatmentId") { setPath ->
-            val uid = requireUserId(userId)
+    suspend fun deleteTreatment(workspaceId: String, treatmentId: String): Result<Unit> =
+        runWrite(OperationType.DELETE, "workspaces/$workspaceId/treatments/$treatmentId") { setPath ->
+            requireSignedInUid()
             require(treatmentId.isNotBlank()) { "Identifiant traitement manquant." }
-            val docRef = treatmentsCollection(uid).document(treatmentId)
+            val docRef = treatmentsCollection(workspaceId).document(treatmentId)
             setPath(docRef.path)
             docRef.delete().await()
         }
 
-    suspend fun createAppointment(userId: String, input: AppointmentInput): Result<String> =
-        runWrite(OperationType.CREATE, "users/$userId/appointments") { setPath ->
-            val uid = requireUserId(userId)
+    suspend fun createAppointment(workspaceId: String, input: AppointmentInput): Result<String> =
+        runWrite(OperationType.CREATE, "workspaces/$workspaceId/appointments") { setPath ->
+            val uid = requireSignedInUid()
             require(input.patientId.isNotBlank()) { "Veuillez sélectionner un patient." }
             val fields = validateAndBuildAppointmentFields(input)
-            val docRef = appointmentsCollection(uid).document()
+            val docRef = appointmentsCollection(workspaceId).document()
             setPath(docRef.path)
             val payload = fields + mapOf(
                 "userId" to uid,
@@ -352,28 +348,28 @@ class RadiotherapyRepository(
         }
 
     suspend fun updateAppointment(
-        userId: String,
+        workspaceId: String,
         appointmentId: String,
         input: AppointmentInput
     ): Result<Unit> =
-        runWrite(OperationType.UPDATE, "users/$userId/appointments/$appointmentId") { setPath ->
-            val uid = requireUserId(userId)
+        runWrite(OperationType.UPDATE, "workspaces/$workspaceId/appointments/$appointmentId") { setPath ->
+            requireSignedInUid()
             require(appointmentId.isNotBlank()) { "Identifiant rendez-vous manquant." }
             val fields = validateAndBuildAppointmentFields(input)
-            val docRef = appointmentsCollection(uid).document(appointmentId)
+            val docRef = appointmentsCollection(workspaceId).document(appointmentId)
             setPath(docRef.path)
             docRef.update(fields + ("updatedAt" to FieldValue.serverTimestamp())).await()
         }
 
     suspend fun updateAppointmentStatus(
-        userId: String,
+        workspaceId: String,
         appointmentId: String,
         status: AppointmentStatus
     ): Result<Unit> =
-        runWrite(OperationType.UPDATE, "users/$userId/appointments/$appointmentId") { setPath ->
-            val uid = requireUserId(userId)
+        runWrite(OperationType.UPDATE, "workspaces/$workspaceId/appointments/$appointmentId") { setPath ->
+            requireSignedInUid()
             require(appointmentId.isNotBlank()) { "Identifiant rendez-vous manquant." }
-            val docRef = appointmentsCollection(uid).document(appointmentId)
+            val docRef = appointmentsCollection(workspaceId).document(appointmentId)
             setPath(docRef.path)
             docRef.update(
                 mapOf(
@@ -383,11 +379,11 @@ class RadiotherapyRepository(
             ).await()
         }
 
-    suspend fun deleteAppointment(userId: String, appointmentId: String): Result<Unit> =
-        runWrite(OperationType.DELETE, "users/$userId/appointments/$appointmentId") { setPath ->
-            val uid = requireUserId(userId)
+    suspend fun deleteAppointment(workspaceId: String, appointmentId: String): Result<Unit> =
+        runWrite(OperationType.DELETE, "workspaces/$workspaceId/appointments/$appointmentId") { setPath ->
+            requireSignedInUid()
             require(appointmentId.isNotBlank()) { "Identifiant rendez-vous manquant." }
-            val docRef = appointmentsCollection(uid).document(appointmentId)
+            val docRef = appointmentsCollection(workspaceId).document(appointmentId)
             setPath(docRef.path)
             docRef.delete().await()
         }

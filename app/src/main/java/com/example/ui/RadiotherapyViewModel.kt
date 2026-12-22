@@ -12,16 +12,25 @@ import com.example.data.Patient
 import com.example.data.PatientInput
 import com.example.data.PatientWithTreatments
 import com.example.data.RadiotherapyRepository
+import com.example.data.TeamRepository
+import com.example.data.TeamRole
 import com.example.data.Treatment
 import com.example.data.TreatmentInput
+import com.example.data.Workspace
+import com.example.data.WorkspaceInvite
+import com.example.data.WorkspaceMember
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -62,10 +71,17 @@ enum class MainTab {
     SUMMARY
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class RadiotherapyViewModel(
     private val repository: RadiotherapyRepository,
-    private val currentUserId: String
+    private val teamRepository: TeamRepository,
+    val currentUserId: String,
+    private val currentUserEmail: String?,
+    private val currentUserDisplayName: String?
 ) : ViewModel() {
+
+    private val _activeWorkspaceId = MutableStateFlow<String?>(null)
+    private val _bootstrapError = MutableStateFlow<String?>(null)
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -103,39 +119,127 @@ class RadiotherapyViewModel(
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
 
-    val uiState: StateFlow<ClinicalUiState> = combine(
-        repository.observePatients(currentUserId),
-        repository.observeTreatments(currentUserId),
-        repository.observeAppointments(currentUserId)
-    ) { patients, treatments, appointments ->
-        val treatmentsByPatient = treatments.groupBy { it.patientId }
-        val appointmentsByPatient = appointments.groupBy { it.patientId }
-        val combined = patients.map { patient ->
-            PatientWithTreatments(
-                patient = patient,
-                treatments = treatmentsByPatient[patient.id].orEmpty(),
-                appointments = appointmentsByPatient[patient.id].orEmpty()
-            )
-        }
-        ClinicalUiState.Success(
-            patients = patients,
-            treatments = treatments,
-            appointments = appointments,
-            patientsWithTreatments = combined
-        ) as ClinicalUiState
+    private val _hasLegacyData = MutableStateFlow(false)
+    val hasLegacyData: StateFlow<Boolean> = _hasLegacyData.asStateFlow()
+
+    private val _isMigrating = MutableStateFlow(false)
+    val isMigrating: StateFlow<Boolean> = _isMigrating.asStateFlow()
+
+    init {
+        bootstrapWorkspace()
     }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing radiotherapy records", rootError)
-            emit(
-                ClinicalUiState.Error(
-                    rootError.message ?: "Impossible de charger les données du service."
-                )
+
+    fun bootstrapWorkspace() {
+        viewModelScope.launch {
+            _bootstrapError.value = null
+            val result = teamRepository.resolveOrBootstrapWorkspace(
+                userId = currentUserId,
+                userEmail = currentUserEmail,
+                userDisplayName = currentUserDisplayName
             )
+            result.onSuccess { wsId ->
+                _activeWorkspaceId.value = wsId
+                _hasLegacyData.value = teamRepository.hasLegacyPersonalData(currentUserId)
+            }.onFailure { err ->
+                Log.w(TAG, "Failed to bootstrap workspace", err)
+                _bootstrapError.value = err.message ?: "Impossible d'initialiser l'espace d'équipe."
+            }
+        }
+    }
+
+    val activeWorkspace: StateFlow<Workspace?> = _activeWorkspaceId
+        .flatMapLatest { wsId ->
+            if (wsId.isNullOrBlank()) flowOf(null) else teamRepository.observeWorkspace(wsId)
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = null
+        )
+
+    val teamMembers: StateFlow<List<WorkspaceMember>> = _activeWorkspaceId
+        .flatMapLatest { wsId ->
+            if (wsId.isNullOrBlank()) flowOf(emptyList())
+            else teamRepository.observeMembers(wsId).catch { emit(emptyList()) }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
+
+    // Fail-closed: default to VIEWER until verified member role is loaded from Firestore
+    val currentRole: StateFlow<TeamRole> = teamMembers
+        .map { members ->
+            members.firstOrNull { it.uid == currentUserId }?.resolvedRole() ?: TeamRole.VIEWER
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = TeamRole.VIEWER
+        )
+
+    val incomingInvites: StateFlow<List<WorkspaceInvite>> =
+        teamRepository.observePendingInvitesForEmail(currentUserEmail)
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = emptyList()
+            )
+
+    val sentInvites: StateFlow<List<WorkspaceInvite>> = activeWorkspace
+        .flatMapLatest { ws ->
+            if (ws == null || ws.id.isBlank()) flowOf(emptyList())
+            else teamRepository.observeSentInvites(ws.id, currentUserId, ws.ownerUid)
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
+
+    val uiState: StateFlow<ClinicalUiState> = combine(
+        _activeWorkspaceId,
+        _bootstrapError
+    ) { wsId, error -> wsId to error }
+        .flatMapLatest { (wsId, bootstrapErr) ->
+            when {
+                bootstrapErr != null -> flowOf(ClinicalUiState.Error(bootstrapErr))
+                wsId.isNullOrBlank() -> flowOf(ClinicalUiState.Loading)
+                else -> combine(
+                    repository.observePatients(wsId),
+                    repository.observeTreatments(wsId),
+                    repository.observeAppointments(wsId)
+                ) { patients, treatments, appointments ->
+                    val treatmentsByPatient = treatments.groupBy { it.patientId }
+                    val appointmentsByPatient = appointments.groupBy { it.patientId }
+                    val combined = patients.map { patient ->
+                        PatientWithTreatments(
+                            patient = patient,
+                            treatments = treatmentsByPatient[patient.id].orEmpty(),
+                            appointments = appointmentsByPatient[patient.id].orEmpty()
+                        )
+                    }
+                    ClinicalUiState.Success(
+                        patients = patients,
+                        treatments = treatments,
+                        appointments = appointments,
+                        patientsWithTreatments = combined
+                    ) as ClinicalUiState
+                }.catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val rootError = firestoreError ?: error
+                    Log.w(TAG, "Error observing workspace radiotherapy records", rootError)
+                    emit(
+                        ClinicalUiState.Error(
+                            rootError.message ?: "Impossible de charger les données de l'équipe."
+                        )
+                    )
+                }
+            }
         }
         .stateIn(
             scope = viewModelScope,
@@ -143,13 +247,22 @@ class RadiotherapyViewModel(
             initialValue = ClinicalUiState.Loading
         )
 
-    fun setSearchQuery(query: String) {
-        _searchQuery.value = query
+    private fun requireActiveWorkspaceId(): String? {
+        val wsId = _activeWorkspaceId.value
+        if (wsId.isNullOrBlank()) {
+            _snackbarMessage.value = "Espace d'équipe en cours de chargement."
+            return null
+        }
+        return wsId
     }
 
-    fun setPatientFilter(filter: PatientFilter) {
-        _patientFilter.value = filter
+    private fun denyPermission(actionLabel: String) {
+        _snackbarMessage.value = "Permission refusée (${currentRole.value.shortLabel}) : $actionLabel."
     }
+
+    // ─── Filters & Navigation ─────────────────────────────────────────────────
+    fun setSearchQuery(query: String) { _searchQuery.value = query }
+    fun setPatientFilter(filter: PatientFilter) { _patientFilter.value = filter }
 
     fun cyclePatientSort() {
         val entries = PatientSort.entries
@@ -157,9 +270,7 @@ class RadiotherapyViewModel(
         _patientSort.value = entries[nextIndex]
     }
 
-    fun setTechniqueFilter(technique: String?) {
-        _techniqueFilter.value = technique
-    }
+    fun setTechniqueFilter(technique: String?) { _techniqueFilter.value = technique }
 
     fun setAgendaDate(dateIso: String) {
         if (ClinicalDateUtils.isValidIsoDate(dateIso)) {
@@ -173,46 +284,172 @@ class RadiotherapyViewModel(
         _agendaScope.value = AgendaScope.DAY
     }
 
-    fun setAgendaScope(scope: AgendaScope) {
-        _agendaScope.value = scope
+    fun setAgendaScope(scope: AgendaScope) { _agendaScope.value = scope }
+    fun setAgendaTypeFilter(type: AppointmentType?) { _agendaTypeFilter.value = type }
+    fun setAgendaMachineFilter(machine: String?) { _agendaMachineFilter.value = machine }
+    fun selectTab(tab: MainTab) { _activeTab.value = tab }
+    fun openPatient(patientId: String) { _selectedPatientId.value = patientId }
+    fun closePatientDetail() { _selectedPatientId.value = null }
+    fun clearSnackbar() { _snackbarMessage.value = null }
+
+    // ─── Team & Workspace Actions ─────────────────────────────────────────────
+    fun renameWorkspace(newName: String) {
+        if (!currentRole.value.canManageTeam) {
+            denyPermission("renommer le service")
+            return
+        }
+        val wsId = requireActiveWorkspaceId() ?: return
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = teamRepository.renameWorkspace(wsId, newName)
+            _isSaving.value = false
+            result.onSuccess {
+                _snackbarMessage.value = "Nom du service mis à jour."
+            }.onFailure { err ->
+                _snackbarMessage.value = err.message ?: "Impossible de renommer le service."
+            }
+        }
     }
 
-    fun setAgendaTypeFilter(type: AppointmentType?) {
-        _agendaTypeFilter.value = type
+    fun inviteTeamMember(email: String, role: TeamRole, onComplete: (Boolean) -> Unit) {
+        if (!currentRole.value.canManageTeam) {
+            denyPermission("inviter un membre")
+            onComplete(false)
+            return
+        }
+        val ws = activeWorkspace.value
+        if (ws == null) {
+            _snackbarMessage.value = "Espace d'équipe introuvable."
+            onComplete(false)
+            return
+        }
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = teamRepository.inviteMember(
+                workspace = ws,
+                inviterUid = currentUserId,
+                inviterName = currentUserDisplayName.orEmpty(),
+                rawEmail = email,
+                role = role
+            )
+            _isSaving.value = false
+            result.onSuccess {
+                _snackbarMessage.value = "Invitation envoyée à ${email.trim()} (${role.shortLabel})."
+                onComplete(true)
+            }.onFailure { err ->
+                _snackbarMessage.value = err.message ?: "Impossible d'envoyer l'invitation."
+                onComplete(false)
+            }
+        }
     }
 
-    fun setAgendaMachineFilter(machine: String?) {
-        _agendaMachineFilter.value = machine
+    fun revokeInvite(inviteId: String) {
+        if (!currentRole.value.canManageTeam) {
+            denyPermission("révoquer une invitation")
+            return
+        }
+        viewModelScope.launch {
+            teamRepository.revokeInvite(inviteId).onSuccess {
+                _snackbarMessage.value = "Invitation révoquée."
+            }.onFailure { err ->
+                _snackbarMessage.value = err.message ?: "Impossible de révoquer l'invitation."
+            }
+        }
     }
 
-    fun selectTab(tab: MainTab) {
-        _activeTab.value = tab
+    fun acceptInvite(invite: WorkspaceInvite) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = teamRepository.acceptInvite(
+                invite = invite,
+                userId = currentUserId,
+                userEmail = currentUserEmail,
+                userDisplayName = currentUserDisplayName
+            )
+            _isSaving.value = false
+            result.onSuccess { newWsId ->
+                _selectedPatientId.value = null
+                _activeWorkspaceId.value = newWsId
+                _snackbarMessage.value =
+                    "Vous avez rejoint « ${invite.workspaceName} » (${invite.resolvedRole().shortLabel})."
+            }.onFailure { err ->
+                _snackbarMessage.value = err.message ?: "Impossible d'accepter l'invitation."
+            }
+        }
     }
 
-    fun openPatient(patientId: String) {
-        _selectedPatientId.value = patientId
+    fun updateMemberRole(member: WorkspaceMember, newRole: TeamRole) {
+        if (!currentRole.value.canManageTeam) {
+            denyPermission("modifier les permissions")
+            return
+        }
+        val wsId = requireActiveWorkspaceId() ?: return
+        viewModelScope.launch {
+            teamRepository.updateMemberRole(wsId, member, newRole).onSuccess {
+                _snackbarMessage.value = "${member.displayName} → ${newRole.shortLabel}."
+            }.onFailure { err ->
+                _snackbarMessage.value = err.message ?: "Impossible de modifier le rôle."
+            }
+        }
     }
 
-    fun closePatientDetail() {
-        _selectedPatientId.value = null
+    fun removeMember(member: WorkspaceMember) {
+        if (!currentRole.value.canManageTeam) {
+            denyPermission("retirer un membre")
+            return
+        }
+        val wsId = requireActiveWorkspaceId() ?: return
+        viewModelScope.launch {
+            teamRepository.removeMember(wsId, member.uid).onSuccess {
+                _snackbarMessage.value = "${member.displayName} retiré de l'équipe."
+            }.onFailure { err ->
+                _snackbarMessage.value = err.message ?: "Impossible de retirer ce membre."
+            }
+        }
     }
 
-    fun clearSnackbar() {
-        _snackbarMessage.value = null
+    fun migrateLegacyPersonalData() {
+        if (!currentRole.value.canManageTeam) {
+            denyPermission("importer des dossiers")
+            return
+        }
+        val wsId = requireActiveWorkspaceId() ?: return
+        viewModelScope.launch {
+            _isMigrating.value = true
+            val result = teamRepository.migrateLegacyPersonalData(currentUserId, wsId)
+            _isMigrating.value = false
+            result.onSuccess { count ->
+                _hasLegacyData.value = false
+                _snackbarMessage.value = if (count > 0) {
+                    "$count élément(s) importé(s) dans l'espace d'équipe."
+                } else {
+                    "Tous vos anciens dossiers sont déjà présents."
+                }
+            }.onFailure { err ->
+                _snackbarMessage.value = err.message ?: "Erreur lors de l'importation."
+            }
+        }
     }
 
+    // ─── Clinical CRUD (Role-Gated + Enforced by Firestore Rules) ─────────────
     fun savePatient(
         existingPatientId: String?,
         input: PatientInput,
         onComplete: (String?) -> Unit
     ) {
+        val allowed = if (existingPatientId == null) currentRole.value.canCreatePatient else currentRole.value.canEditPatient
+        if (!allowed) {
+            denyPermission("modifier les dossiers patients")
+            onComplete(null)
+            return
+        }
+        val wsId = requireActiveWorkspaceId() ?: run { onComplete(null); return }
         viewModelScope.launch {
             _isSaving.value = true
             val result = if (existingPatientId == null) {
-                repository.createPatient(currentUserId, input)
+                repository.createPatient(wsId, input)
             } else {
-                repository.updatePatient(currentUserId, existingPatientId, input)
-                    .map { existingPatientId }
+                repository.updatePatient(wsId, existingPatientId, input).map { existingPatientId }
             }
             _isSaving.value = false
             result.onSuccess { savedId ->
@@ -235,14 +472,14 @@ class RadiotherapyViewModel(
         appointmentIds: List<String>,
         onDeleted: () -> Unit
     ) {
+        if (!currentRole.value.canDeletePatient) {
+            denyPermission("supprimer un dossier patient")
+            return
+        }
+        val wsId = requireActiveWorkspaceId() ?: return
         viewModelScope.launch {
             _isSaving.value = true
-            val result = repository.deletePatientWithRelated(
-                currentUserId,
-                patientId,
-                treatmentIds,
-                appointmentIds
-            )
+            val result = repository.deletePatientWithRelated(wsId, patientId, treatmentIds, appointmentIds)
             _isSaving.value = false
             result.onSuccess {
                 _selectedPatientId.value = null
@@ -260,12 +497,23 @@ class RadiotherapyViewModel(
         input: TreatmentInput,
         onComplete: (Boolean) -> Unit
     ) {
+        val allowed = if (existingTreatmentId == null) {
+            currentRole.value.canCreateTreatment
+        } else {
+            currentRole.value.canEditTreatmentProtocol
+        }
+        if (!allowed) {
+            denyPermission("modifier une prescription")
+            onComplete(false)
+            return
+        }
+        val wsId = requireActiveWorkspaceId() ?: run { onComplete(false); return }
         viewModelScope.launch {
             _isSaving.value = true
             val result = if (existingTreatmentId == null) {
-                repository.createTreatment(currentUserId, patientId, input).map { Unit }
+                repository.createTreatment(wsId, patientId, input).map { Unit }
             } else {
-                repository.updateTreatment(currentUserId, existingTreatmentId, input)
+                repository.updateTreatment(wsId, existingTreatmentId, input)
             }
             _isSaving.value = false
             result.onSuccess {
@@ -283,10 +531,15 @@ class RadiotherapyViewModel(
     }
 
     fun logSession(treatment: Treatment, dateIso: String = ClinicalDateUtils.todayIso()) {
+        if (!currentRole.value.canLogSession) {
+            denyPermission("valider une séance")
+            return
+        }
         if (treatment.fractionsCompleted >= treatment.fractionsPlanned) {
             _snackbarMessage.value = "Toutes les fractions prévues sont déjà effectuées."
             return
         }
+        val wsId = requireActiveWorkspaceId() ?: return
         viewModelScope.launch {
             val nextFractions = (treatment.fractionsCompleted + 1L)
                 .coerceAtMost(treatment.fractionsPlanned)
@@ -299,14 +552,13 @@ class RadiotherapyViewModel(
             } else {
                 treatment.endDate
             }
-            val result = repository.updateTreatmentProgress(
-                userId = currentUserId,
+            repository.updateTreatmentProgress(
+                workspaceId = wsId,
                 treatment = treatment,
                 newFractionsCompleted = nextFractions,
                 newSessionDates = updatedDates,
                 newEndDate = updatedEndDate
-            )
-            result.onSuccess {
+            ).onSuccess {
                 _snackbarMessage.value =
                     "Séance $nextFractions/${treatment.fractionsPlanned} enregistrée (${ClinicalDateUtils.formatDisplayDate(dateIso)})."
             }.onFailure { err ->
@@ -316,7 +568,12 @@ class RadiotherapyViewModel(
     }
 
     fun decrementSession(treatment: Treatment) {
+        if (!currentRole.value.canEditTreatmentManualProgress) {
+            denyPermission("corriger les séances")
+            return
+        }
         if (treatment.fractionsCompleted <= 0L) return
+        val wsId = requireActiveWorkspaceId() ?: return
         viewModelScope.launch {
             val nextFractions = (treatment.fractionsCompleted - 1L).coerceAtLeast(0L)
             val updatedDates = if (treatment.sessionDates.isNotEmpty() &&
@@ -327,7 +584,7 @@ class RadiotherapyViewModel(
                 treatment.sessionDates
             }
             repository.updateTreatmentProgress(
-                userId = currentUserId,
+                workspaceId = wsId,
                 treatment = treatment,
                 newFractionsCompleted = nextFractions,
                 newSessionDates = updatedDates,
@@ -339,12 +596,17 @@ class RadiotherapyViewModel(
     }
 
     fun removeSessionDate(treatment: Treatment, indexToRemove: Int) {
+        if (!currentRole.value.canEditTreatmentManualProgress) {
+            denyPermission("retirer une date de séance")
+            return
+        }
         if (indexToRemove !in treatment.sessionDates.indices) return
+        val wsId = requireActiveWorkspaceId() ?: return
         viewModelScope.launch {
             val updatedDates = treatment.sessionDates.filterIndexed { idx, _ -> idx != indexToRemove }
             val nextFractions = (treatment.fractionsCompleted - 1L).coerceAtLeast(0L)
             repository.updateTreatmentProgress(
-                userId = currentUserId,
+                workspaceId = wsId,
                 treatment = treatment,
                 newFractionsCompleted = nextFractions,
                 newSessionDates = updatedDates,
@@ -356,9 +618,14 @@ class RadiotherapyViewModel(
     }
 
     fun deleteTreatment(treatmentId: String) {
+        if (!currentRole.value.canDeleteTreatment) {
+            denyPermission("supprimer une localisation")
+            return
+        }
+        val wsId = requireActiveWorkspaceId() ?: return
         viewModelScope.launch {
             _isSaving.value = true
-            val result = repository.deleteTreatment(currentUserId, treatmentId)
+            val result = repository.deleteTreatment(wsId, treatmentId)
             _isSaving.value = false
             result.onSuccess {
                 _snackbarMessage.value = "Localisation supprimée."
@@ -373,12 +640,18 @@ class RadiotherapyViewModel(
         input: AppointmentInput,
         onComplete: (Boolean) -> Unit
     ) {
+        if (!currentRole.value.canManageAppointments) {
+            denyPermission("planifier ou modifier un RDV")
+            onComplete(false)
+            return
+        }
+        val wsId = requireActiveWorkspaceId() ?: run { onComplete(false); return }
         viewModelScope.launch {
             _isSaving.value = true
             val result = if (existingAppointmentId == null) {
-                repository.createAppointment(currentUserId, input).map { Unit }
+                repository.createAppointment(wsId, input).map { Unit }
             } else {
-                repository.updateAppointment(currentUserId, existingAppointmentId, input)
+                repository.updateAppointment(wsId, existingAppointmentId, input)
             }
             _isSaving.value = false
             result.onSuccess {
@@ -400,14 +673,20 @@ class RadiotherapyViewModel(
         newStatus: AppointmentStatus,
         linkedTreatment: Treatment? = null
     ) {
+        if (!currentRole.value.canUpdateAppointmentStatus) {
+            denyPermission("changer le statut d'un RDV")
+            return
+        }
+        val wsId = requireActiveWorkspaceId() ?: return
         viewModelScope.launch {
-            val result = repository.updateAppointmentStatus(currentUserId, appointment.id, newStatus)
+            val result = repository.updateAppointmentStatus(wsId, appointment.id, newStatus)
             result.onSuccess {
                 val shouldLogFraction = newStatus == AppointmentStatus.TERMINE &&
                     appointment.resolvedStatus() != AppointmentStatus.TERMINE &&
                     appointment.resolvedType() == AppointmentType.SEANCE &&
                     linkedTreatment != null &&
-                    linkedTreatment.fractionsCompleted < linkedTreatment.fractionsPlanned
+                    linkedTreatment.fractionsCompleted < linkedTreatment.fractionsPlanned &&
+                    currentRole.value.canLogSession
 
                 if (shouldLogFraction && linkedTreatment != null) {
                     val nextFractions = (linkedTreatment.fractionsCompleted + 1L)
@@ -422,7 +701,7 @@ class RadiotherapyViewModel(
                         linkedTreatment.endDate
                     }
                     repository.updateTreatmentProgress(
-                        userId = currentUserId,
+                        workspaceId = wsId,
                         treatment = linkedTreatment,
                         newFractionsCompleted = nextFractions,
                         newSessionDates = updatedDates,
@@ -440,9 +719,14 @@ class RadiotherapyViewModel(
     }
 
     fun deleteAppointment(appointmentId: String) {
+        if (!currentRole.value.canDeleteAppointment) {
+            denyPermission("supprimer un RDV")
+            return
+        }
+        val wsId = requireActiveWorkspaceId() ?: return
         viewModelScope.launch {
             _isSaving.value = true
-            val result = repository.deleteAppointment(currentUserId, appointmentId)
+            val result = repository.deleteAppointment(wsId, appointmentId)
             _isSaving.value = false
             result.onSuccess {
                 _snackbarMessage.value = "Rendez-vous supprimé."
