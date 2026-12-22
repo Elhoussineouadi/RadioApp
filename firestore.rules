@@ -1,0 +1,129 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidIsoDate(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidOptionalIsoDate(val) {
+      return val is string && (val.size() == 0 || (val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')));
+    }
+
+    function isValidPatient(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             data.nom is string && data.nom.size() >= 1 && data.nom.size() <= 80 &&
+             data.prenom is string && data.prenom.size() >= 1 && data.prenom.size() <= 80 &&
+             data.origine is string && data.origine.size() <= 100 &&
+             data.dossierNumber is string && data.dossierNumber.size() <= 40 &&
+             data.notes is string && data.notes.size() <= 500 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTreatment(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             isValidId(data.patientId) &&
+             data.localisation is string && data.localisation.size() >= 1 && data.localisation.size() <= 120 &&
+             data.technique is string && data.technique.size() >= 1 && data.technique.size() <= 60 &&
+             data.doseTotalGy is number && data.doseTotalGy > 0 && data.doseTotalGy <= 200 &&
+             data.fractionsCompleted is int && data.fractionsCompleted >= 0 && data.fractionsCompleted <= 100 &&
+             data.fractionsPlanned is int && data.fractionsPlanned >= 1 && data.fractionsPlanned <= 100 &&
+             data.fractionsCompleted <= data.fractionsPlanned &&
+             isValidIsoDate(data.startDate) &&
+             isValidOptionalIsoDate(data.endDate) &&
+             data.sessionDates is list && data.sessionDates.size() <= 100 &&
+             (data.sessionDates.size() == 0 || isValidIsoDate(data.sessionDates[0])) &&
+             data.notes is string && data.notes.size() <= 500 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/patients/{patientId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(patientId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(patientId) &&
+                       incoming().keys().hasAll(['userId', 'nom', 'prenom', 'origine', 'dossierNumber', 'notes', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'nom', 'prenom', 'origine', 'dossierNumber', 'notes', 'createdAt', 'updatedAt']) &&
+                       isValidPatient(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(patientId) &&
+                       isValidPatient(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['nom', 'prenom', 'origine', 'dossierNumber', 'notes', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(patientId);
+    }
+
+    match /users/{userId}/treatments/{treatmentId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(treatmentId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(treatmentId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'patientId', 'localisation', 'technique',
+                         'doseTotalGy', 'fractionsCompleted', 'fractionsPlanned',
+                         'startDate', 'endDate', 'sessionDates', 'notes',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'patientId', 'localisation', 'technique',
+                         'doseTotalGy', 'fractionsCompleted', 'fractionsPlanned',
+                         'startDate', 'endDate', 'sessionDates', 'notes',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidTreatment(incoming(), userId) &&
+                       exists(/databases/$(database)/documents/users/$(userId)/patients/$(incoming().patientId));
+
+      allow update: if isOwner(userId) &&
+                       isValidId(treatmentId) &&
+                       isValidTreatment(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().patientId == existing().patientId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly(['fractionsCompleted', 'sessionDates', 'endDate', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'localisation', 'technique', 'doseTotalGy',
+                           'fractionsCompleted', 'fractionsPlanned',
+                           'startDate', 'endDate', 'sessionDates', 'notes', 'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(treatmentId);
+    }
+  }
+}

@@ -1,0 +1,486 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.MedicalServices
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.MedicalServices
+import androidx.compose.material.icons.outlined.People
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.auth.signOutUser
+import com.example.data.Patient
+import com.example.data.RadiotherapyRepository
+import com.example.data.Treatment
+import com.example.ui.ClinicalUiState
+import com.example.ui.MainTab
+import com.example.ui.RadiotherapyViewModel
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.PatientFormDialog
+import com.example.ui.components.TreatmentFormDialog
+import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.ClinicalSummaryScreen
+import com.example.ui.screens.PatientDetailScreen
+import com.example.ui.screens.PatientsScreen
+import com.example.ui.screens.TreatmentsOverviewScreen
+import com.example.ui.theme.RadioSuiviTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            RadioSuiviTheme {
+                RadioSuiviRoot()
+            }
+        }
+    }
+}
+
+@Composable
+private fun RadioSuiviRoot() {
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    val user = currentUser
+    if (user == null) {
+        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+    } else {
+        val uid = user.uid
+        key(uid) {
+            AuthenticatedClinicalApp(
+                currentUserId = uid,
+                userName = user.displayName,
+                userEmail = user.email
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AuthenticatedClinicalApp(
+    currentUserId: String,
+    userName: String?,
+    userEmail: String?
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val viewModel: RadiotherapyViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                RadiotherapyViewModel(RadiotherapyRepository(db), currentUserId)
+            }
+        }
+    )
+
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val patientFilter by viewModel.patientFilter.collectAsStateWithLifecycle()
+    val techniqueFilter by viewModel.techniqueFilter.collectAsStateWithLifecycle()
+    val selectedPatientId by viewModel.selectedPatientId.collectAsStateWithLifecycle()
+    val activeTab by viewModel.activeTab.collectAsStateWithLifecycle()
+    val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+    val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(snackbarMessage) {
+        val msg = snackbarMessage
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearSnackbar()
+        }
+    }
+
+    var showPatientDialog by remember { mutableStateOf(false) }
+    var editingPatient by remember { mutableStateOf<Patient?>(null) }
+
+    var treatmentDialogPatientId by remember { mutableStateOf<String?>(null) }
+    var editingTreatment by remember { mutableStateOf<Treatment?>(null) }
+
+    // Patient Add/Edit Dialog
+    if (showPatientDialog) {
+        PatientFormDialog(
+            initialPatient = editingPatient,
+            isSaving = isSaving,
+            onDismiss = {
+                showPatientDialog = false
+                editingPatient = null
+            },
+            onSave = { nom, prenom, origine, dossierNumber, notes ->
+                val editId = editingPatient?.id
+                viewModel.savePatient(
+                    existingPatientId = editId,
+                    nom = nom,
+                    prenom = prenom,
+                    origine = origine,
+                    dossierNumber = dossierNumber,
+                    notes = notes
+                ) { savedId ->
+                    if (savedId != null) {
+                        showPatientDialog = false
+                        editingPatient = null
+                        if (editId == null) {
+                            viewModel.openPatient(savedId)
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    // Treatment Add/Edit Dialog
+    val activeTrPatientId = treatmentDialogPatientId
+    if (activeTrPatientId != null) {
+        TreatmentFormDialog(
+            initialTreatment = editingTreatment,
+            isSaving = isSaving,
+            onDismiss = {
+                treatmentDialogPatientId = null
+                editingTreatment = null
+            },
+            onSave = { loc, tech, dose, completed, planned, start, end, sessions, notes ->
+                viewModel.saveTreatment(
+                    existingTreatmentId = editingTreatment?.id,
+                    patientId = activeTrPatientId,
+                    localisation = loc,
+                    technique = tech,
+                    doseTotalGy = dose,
+                    fractionsCompleted = completed,
+                    fractionsPlanned = planned,
+                    startDate = start,
+                    endDate = end,
+                    sessionDates = sessions,
+                    notes = notes
+                ) { success ->
+                    if (success) {
+                        treatmentDialogPatientId = null
+                        editingTreatment = null
+                    }
+                }
+            }
+        )
+    }
+
+    val successState = uiState as? ClinicalUiState.Success
+    val selectedPatientEntry = remember(successState, selectedPatientId) {
+        if (selectedPatientId == null) null
+        else successState?.patientsWithTreatments?.firstOrNull { it.patient.id == selectedPatientId }
+    }
+
+    if (selectedPatientEntry != null) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            PatientDetailScreen(
+                entry = selectedPatientEntry,
+                onBack = { viewModel.closePatientDetail() },
+                onEditPatient = { pat ->
+                    editingPatient = pat
+                    showPatientDialog = true
+                },
+                onDeletePatient = { pat, trIds ->
+                    viewModel.deletePatient(pat.id, trIds) {}
+                },
+                onAddTreatment = {
+                    editingTreatment = null
+                    treatmentDialogPatientId = selectedPatientEntry.patient.id
+                },
+                onEditTreatment = { tr ->
+                    editingTreatment = tr
+                    treatmentDialogPatientId = selectedPatientEntry.patient.id
+                },
+                onDeleteTreatment = { tr ->
+                    viewModel.deleteTreatment(tr.id)
+                },
+                onLogSessionToday = { tr ->
+                    viewModel.logSession(tr)
+                },
+                onLogSessionWithDate = { tr, dateIso ->
+                    viewModel.logSession(tr, dateIso)
+                },
+                onDecrementSession = { tr ->
+                    viewModel.decrementSession(tr)
+                },
+                onRemoveSessionDate = { tr, idx ->
+                    viewModel.removeSessionDate(tr, idx)
+                }
+            )
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 84.dp)
+            )
+        }
+        return
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavigationRail = maxWidth >= 600.dp
+
+        val topTitle = when (activeTab) {
+            MainTab.PATIENTS -> stringResource(R.string.patients_header_title)
+            MainTab.TREATMENTS -> stringResource(R.string.treatments_header_title)
+            MainTab.SUMMARY -> stringResource(R.string.summary_header_title)
+        }
+
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text(
+                                text = topTitle,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background,
+                        titleContentColor = MaterialTheme.colorScheme.onBackground
+                    )
+                )
+            },
+            bottomBar = {
+                if (!useNavigationRail) {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        MainTab.entries.forEach { tab ->
+                            val selected = activeTab == tab
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { viewModel.selectTab(tab) },
+                                icon = {
+                                    Icon(
+                                        imageVector = tabIcon(tab, selected),
+                                        contentDescription = tabLabel(tab)
+                                    )
+                                },
+                                label = { Text(tabLabel(tab)) },
+                                modifier = Modifier.testTag("nav_${tab.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            },
+            floatingActionButton = {
+                if (activeTab == MainTab.PATIENTS) {
+                    ExtendedFloatingActionButton(
+                        onClick = {
+                            editingPatient = null
+                            showPatientDialog = true
+                        },
+                        icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                        text = { Text(stringResource(R.string.patients_add_fab)) },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.testTag("add_patient_fab")
+                    )
+                }
+            },
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            containerColor = MaterialTheme.colorScheme.background
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useNavigationRail) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxHeight()
+                    ) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        MainTab.entries.forEach { tab ->
+                            val selected = activeTab == tab
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { viewModel.selectTab(tab) },
+                                icon = {
+                                    Icon(
+                                        imageVector = tabIcon(tab, selected),
+                                        contentDescription = tabLabel(tab)
+                                    )
+                                },
+                                label = { Text(tabLabel(tab)) },
+                                modifier = Modifier.testTag("rail_${tab.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    when (val state = uiState) {
+                        ClinicalUiState.Loading -> {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(36.dp),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text(
+                                    text = stringResource(R.string.loading_label),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        is ClinicalUiState.Error -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(20.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                EmptyStateCard(
+                                    icon = Icons.Filled.MedicalServices,
+                                    title = "Erreur de synchronisation",
+                                    subtitle = state.message
+                                )
+                            }
+                        }
+
+                        is ClinicalUiState.Success -> {
+                            when (activeTab) {
+                                MainTab.PATIENTS -> {
+                                    PatientsScreen(
+                                        items = state.patientsWithTreatments,
+                                        searchQuery = searchQuery,
+                                        activeFilter = patientFilter,
+                                        onSearchQueryChange = viewModel::setSearchQuery,
+                                        onFilterChange = viewModel::setPatientFilter,
+                                        onPatientClick = viewModel::openPatient
+                                    )
+                                }
+
+                                MainTab.TREATMENTS -> {
+                                    TreatmentsOverviewScreen(
+                                        patients = state.patients,
+                                        treatments = state.treatments,
+                                        selectedTechnique = techniqueFilter,
+                                        onSelectTechnique = viewModel::setTechniqueFilter,
+                                        onOpenPatient = viewModel::openPatient,
+                                        onLogSessionToday = { tr -> viewModel.logSession(tr) }
+                                    )
+                                }
+
+                                MainTab.SUMMARY -> {
+                                    ClinicalSummaryScreen(
+                                        patients = state.patients,
+                                        treatments = state.treatments,
+                                        userName = userName,
+                                        userEmail = userEmail,
+                                        onSignOut = {
+                                            signOutUser(
+                                                credentialManager = credentialManager,
+                                                scope = scope
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun tabLabel(tab: MainTab): String = when (tab) {
+    MainTab.PATIENTS -> stringResource(R.string.nav_patients)
+    MainTab.TREATMENTS -> stringResource(R.string.nav_treatments)
+    MainTab.SUMMARY -> stringResource(R.string.nav_summary)
+}
+
+private fun tabIcon(tab: MainTab, selected: Boolean) = when (tab) {
+    MainTab.PATIENTS -> if (selected) Icons.Filled.People else Icons.Outlined.People
+    MainTab.TREATMENTS -> if (selected) Icons.Filled.MedicalServices else Icons.Outlined.MedicalServices
+    MainTab.SUMMARY -> if (selected) Icons.Filled.BarChart else Icons.Outlined.BarChart
+}

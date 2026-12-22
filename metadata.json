@@ -1,0 +1,6 @@
+{
+  "name": "RadioSuivi",
+  "description": "Suivi des patients en radiothérapie : identité, origine, localisations traitées, dates, dose totale, fractions et techniques.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,673 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.MedicalServices
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedIconButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.ClinicalDateUtils
+import com.example.data.Patient
+import com.example.data.PatientWithTreatments
+import com.example.data.Treatment
+import com.example.ui.components.ClinicalDatePickerDialog
+import com.example.ui.components.CompactKpiTile
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.FractionProgressBar
+import com.example.ui.components.StatusPill
+import com.example.ui.components.TechniqueBadge
+import com.example.ui.theme.ClinicalMonoMedium
+import com.example.ui.theme.ClinicalMonoSmall
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PatientDetailScreen(
+    entry: PatientWithTreatments,
+    onBack: () -> Unit,
+    onEditPatient: (Patient) -> Unit,
+    onDeletePatient: (Patient, List<String>) -> Unit,
+    onAddTreatment: () -> Unit,
+    onEditTreatment: (Treatment) -> Unit,
+    onDeleteTreatment: (Treatment) -> Unit,
+    onLogSessionToday: (Treatment) -> Unit,
+    onLogSessionWithDate: (Treatment, String) -> Unit,
+    onDecrementSession: (Treatment) -> Unit,
+    onRemoveSessionDate: (Treatment, Int) -> Unit
+) {
+    BackHandler(onBack = onBack)
+
+    var showDeletePatientConfirm by remember { mutableStateOf(false) }
+    var treatmentPendingDelete by remember { mutableStateOf<Treatment?>(null) }
+    var treatmentForDateLog by remember { mutableStateOf<Treatment?>(null) }
+
+    val patient = entry.patient
+
+    if (showDeletePatientConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeletePatientConfirm = false },
+            title = { Text(stringResource(R.string.detail_delete_patient_confirm_title)) },
+            text = { Text(stringResource(R.string.detail_delete_patient_confirm_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeletePatientConfirm = false
+                        onDeletePatient(patient, entry.treatments.map { it.id })
+                    }
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_delete),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeletePatientConfirm = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
+    val pendingTrDelete = treatmentPendingDelete
+    if (pendingTrDelete != null) {
+        AlertDialog(
+            onDismissRequest = { treatmentPendingDelete = null },
+            title = { Text(stringResource(R.string.treatment_delete_confirm_title)) },
+            text = { Text(stringResource(R.string.treatment_delete_confirm_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        treatmentPendingDelete = null
+                        onDeleteTreatment(pendingTrDelete)
+                    }
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_delete),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { treatmentPendingDelete = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
+    val pendingDateLog = treatmentForDateLog
+    if (pendingDateLog != null) {
+        ClinicalDatePickerDialog(
+            initialIsoDate = ClinicalDateUtils.todayIso(),
+            onDateSelected = { selectedDate ->
+                treatmentForDateLog = null
+                onLogSessionWithDate(pendingDateLog, selectedDate)
+            },
+            onDismiss = { treatmentForDateLog = null }
+        )
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = patient.fullName(),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                navigationIcon = {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("detail_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.detail_back),
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = { onEditPatient(patient) },
+                        modifier = Modifier.testTag("detail_edit_patient_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = stringResource(R.string.detail_edit_patient),
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = { showDeletePatientConfirm = true },
+                        modifier = Modifier.testTag("detail_delete_patient_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteOutline,
+                            contentDescription = stringResource(R.string.detail_delete_patient),
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.onBackground
+                )
+            )
+        },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = onAddTreatment,
+                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                text = { Text(stringResource(R.string.detail_add_treatment)) },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.testTag("add_treatment_fab")
+            )
+        },
+        containerColor = MaterialTheme.colorScheme.background
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 760.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                item(key = "patient_identity_card") {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = MaterialTheme.shapes.large,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(MaterialTheme.colorScheme.primary)
+                                ) {
+                                    Text(
+                                        text = patient.initials(),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = patient.fullName(),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.LocationOn,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = patient.origine.ifBlank {
+                                                stringResource(R.string.detail_origin_unspecified)
+                                            },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (patient.dossierNumber.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = "Dossier : ${patient.dossierNumber}",
+                                            style = ClinicalMonoSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (patient.notes.isNotBlank()) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = patient.notes,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(12.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item(key = "patient_stats") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CompactKpiTile(
+                            label = stringResource(R.string.detail_stat_localisations),
+                            value = entry.treatments.size.toString(),
+                            accentColor = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        CompactKpiTile(
+                            label = stringResource(R.string.detail_stat_dose),
+                            value = ClinicalDateUtils.formatGy(entry.totalDoseGy()),
+                            accentColor = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        CompactKpiTile(
+                            label = stringResource(R.string.detail_stat_fractions),
+                            value = "${entry.totalFractionsCompleted()}/${entry.totalFractionsPlanned()}",
+                            accentColor = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                item(key = "localisations_header") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.detail_localisations_section),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            text = "${entry.treatments.size}",
+                            style = ClinicalMonoSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (entry.treatments.isEmpty()) {
+                    item(key = "empty_treatments") {
+                        EmptyStateCard(
+                            icon = Icons.Filled.MedicalServices,
+                            title = stringResource(R.string.detail_no_treatments_title),
+                            subtitle = stringResource(R.string.detail_no_treatments_subtitle)
+                        )
+                    }
+                } else {
+                    items(
+                        items = entry.treatments,
+                        key = { it.id }
+                    ) { treatment ->
+                        TreatmentDetailCard(
+                            treatment = treatment,
+                            onEdit = { onEditTreatment(treatment) },
+                            onDelete = { treatmentPendingDelete = treatment },
+                            onLogToday = { onLogSessionToday(treatment) },
+                            onPickDate = { treatmentForDateLog = treatment },
+                            onDecrement = { onDecrementSession(treatment) },
+                            onRemoveDate = { idx -> onRemoveSessionDate(treatment, idx) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TreatmentDetailCard(
+    treatment: Treatment,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    onLogToday: () -> Unit,
+    onPickDate: () -> Unit,
+    onDecrement: () -> Unit,
+    onRemoveDate: (Int) -> Unit
+) {
+    val isDone = treatment.completedStatus()
+
+    Card(
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("treatment_detail_card_${treatment.id}")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Header row: Localisation + actions
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = treatment.localisation,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TechniqueBadge(technique = treatment.technique)
+                        StatusPill(isCompleted = isDone)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier.testTag("edit_treatment_${treatment.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = stringResource(R.string.treatment_edit),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.testTag("delete_treatment_${treatment.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteOutline,
+                            contentDescription = stringResource(R.string.treatment_delete),
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+
+            // Dosimetry strip
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    DosimetryMetricColumn(
+                        label = stringResource(R.string.treatment_dose_total),
+                        value = ClinicalDateUtils.formatGy(treatment.doseTotalGy)
+                    )
+                    DosimetryMetricColumn(
+                        label = stringResource(R.string.treatment_dose_per_fraction),
+                        value = "${ClinicalDateUtils.formatGyNumber(treatment.dosePerFractionGy())} Gy"
+                    )
+                    DosimetryMetricColumn(
+                        label = stringResource(R.string.treatment_dose_delivered),
+                        value = ClinicalDateUtils.formatGy(treatment.deliveredDoseGy()),
+                        alignment = Alignment.End
+                    )
+                }
+            }
+
+            // Treatment dates row
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CalendarMonth,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = buildString {
+                        append("Début : ")
+                        append(ClinicalDateUtils.formatDisplayDate(treatment.startDate))
+                        if (treatment.endDate.isNotBlank()) {
+                            append("  •  Fin : ")
+                            append(ClinicalDateUtils.formatDisplayDate(treatment.endDate))
+                        }
+                    },
+                    style = ClinicalMonoSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            // Fractions progress
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.treatment_fractions_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FractionProgressBar(
+                    completed = treatment.fractionsCompleted,
+                    planned = treatment.fractionsPlanned,
+                    isCompleted = isDone
+                )
+            }
+
+            // Quick session controls (48dp+ touch targets)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = onLogToday,
+                    enabled = !isDone,
+                    shape = MaterialTheme.shapes.small,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("log_session_today_${treatment.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.treatment_add_session_today),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onPickDate,
+                    enabled = !isDone,
+                    shape = MaterialTheme.shapes.small,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("log_session_date_${treatment.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CalendarMonth,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.treatment_add_session_date),
+                        maxLines = 1
+                    )
+                }
+
+                OutlinedIconButton(
+                    onClick = onDecrement,
+                    enabled = treatment.fractionsCompleted > 0L,
+                    modifier = Modifier.testTag("decrement_session_${treatment.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Remove,
+                        contentDescription = stringResource(R.string.treatment_decrement_session),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            // Recorded session dates chips
+            if (treatment.sessionDates.isNotEmpty()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "${stringResource(R.string.treatment_session_dates_title)} (${treatment.sessionDates.size})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        treatment.sessionDates.forEachIndexed { index, isoDate ->
+                            InputChip(
+                                selected = false,
+                                onClick = { onRemoveDate(index) },
+                                label = {
+                                    Text(
+                                        text = "#${index + 1} · ${ClinicalDateUtils.formatShortDate(isoDate)}",
+                                        style = ClinicalMonoSmall
+                                    )
+                                },
+                                trailingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Retirer la date",
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (treatment.notes.isNotBlank()) {
+                Text(
+                    text = treatment.notes,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DosimetryMetricColumn(
+    label: String,
+    value: String,
+    alignment: Alignment.Horizontal = Alignment.Start
+) {
+    Column(horizontalAlignment = alignment) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = value,
+            style = ClinicalMonoMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}

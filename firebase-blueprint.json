@@ -1,0 +1,132 @@
+{
+  "entities": {
+    "Patient": {
+      "title": "Patient",
+      "description": "Radiotherapy patient clinical identity record owned by a clinician user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID matching the parent user path."
+        },
+        "nom": {
+          "type": "string",
+          "description": "Patient family name (Nom), 1 to 80 characters."
+        },
+        "prenom": {
+          "type": "string",
+          "description": "Patient first name (Prénom), 1 to 80 characters."
+        },
+        "origine": {
+          "type": "string",
+          "description": "Patient origin, city, or region (Origine / Ville), up to 100 characters."
+        },
+        "dossierNumber": {
+          "type": "string",
+          "description": "Optional clinical file or IP identifier, up to 40 characters."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional clinical observations, up to 500 characters."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "nom", "prenom", "origine", "dossierNumber", "notes", "createdAt", "updatedAt"]
+    },
+    "Treatment": {
+      "title": "Treatment",
+      "description": "Radiotherapy localization course for a patient including dates, total dose, fractions completed/planned, and technique.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID matching the parent user path."
+        },
+        "patientId": {
+          "type": "string",
+          "description": "Parent patient document ID in /users/{userId}/patients/{patientId}."
+        },
+        "localisation": {
+          "type": "string",
+          "description": "Anatomical treatment localization (e.g., Sein gauche, Prostate, Cavum), 1 to 120 characters."
+        },
+        "technique": {
+          "type": "string",
+          "description": "Radiotherapy technique (e.g., VMAT, IMRT, 3D-CRT, SBRT, SRS, Curiethérapie), 1 to 60 characters."
+        },
+        "doseTotalGy": {
+          "type": "number",
+          "description": "Total prescribed dose in Gray (Gy), > 0 and <= 200."
+        },
+        "fractionsCompleted": {
+          "type": "integer",
+          "description": "Number of completed radiotherapy sessions (fractions effectuées), 0 to 100 and <= fractionsPlanned."
+        },
+        "fractionsPlanned": {
+          "type": "integer",
+          "description": "Total planned number of radiotherapy fractions, 1 to 100."
+        },
+        "startDate": {
+          "type": "string",
+          "description": "Course start date in ISO YYYY-MM-DD format."
+        },
+        "endDate": {
+          "type": "string",
+          "description": "Course end or last session date in ISO YYYY-MM-DD format, or empty string."
+        },
+        "sessionDates": {
+          "type": "array",
+          "description": "Bounded list (max 100) of ISO YYYY-MM-DD dates of completed sessions."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional dosimetry or clinical remarks, up to 500 characters."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "patientId",
+        "localisation",
+        "technique",
+        "doseTotalGy",
+        "fractionsCompleted",
+        "fractionsPlanned",
+        "startDate",
+        "endDate",
+        "sessionDates",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/patients/{patientId}": {
+      "schema": { "$ref": "#/entities/Patient" },
+      "description": "User-scoped radiotherapy patient records."
+    },
+    "/users/{userId}/treatments/{treatmentId}": {
+      "schema": { "$ref": "#/entities/Treatment" },
+      "description": "User-scoped radiotherapy treatment localizations linked to a patientId."
+    }
+  }
+}

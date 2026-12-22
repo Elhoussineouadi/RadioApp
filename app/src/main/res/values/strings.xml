@@ -1,0 +1,114 @@
+<resources>
+    <string name="app_name">RadioSuivi</string>
+
+    <!-- Auth Screen -->
+    <string name="auth_title">RadioSuivi</string>
+    <string name="auth_subtitle">Suivi clinique de radiothérapie</string>
+    <string name="auth_description">Enregistrez l\u2019identité et l\u2019origine de vos patients, leurs localisations traitées avec dates, dose totale, fractions et techniques en toute sécurité.</string>
+    <string name="auth_sign_in_google">Se connecter avec Google</string>
+    <string name="auth_signing_in">Connexion en cours…</string>
+    <string name="auth_feature_identity">Nom, prénom &amp; origine</string>
+    <string name="auth_feature_localisations">Localisations &amp; dates</string>
+    <string name="auth_feature_dosimetry">Dose totale, fractions &amp; technique</string>
+    <string name="auth_hero_desc">Illustration médicale de précision en radiothérapie</string>
+
+    <!-- Navigation -->
+    <string name="nav_patients">Patients</string>
+    <string name="nav_treatments">Traitements</string>
+    <string name="nav_summary">Synthèse</string>
+
+    <!-- Patients Screen -->
+    <string name="patients_header_title">Dossiers patients</string>
+    <string name="patients_search_placeholder">Rechercher nom, origine, localisation…</string>
+    <string name="patients_clear_search">Effacer la recherche</string>
+    <string name="patients_filter_all">Tous</string>
+    <string name="patients_filter_active">En cours</string>
+    <string name="patients_filter_completed">Terminés</string>
+    <string name="patients_add_fab">Nouveau patient</string>
+    <string name="patients_empty_title">Aucun dossier patient</string>
+    <string name="patients_empty_subtitle">Ajoutez un patient pour suivre ses localisations de radiothérapie, ses dates, sa dose totale, ses fractions et sa technique.</string>
+    <string name="patients_search_empty_title">Aucun résultat</string>
+    <string name="patients_search_empty_subtitle">Essayez un autre nom, une origine ou une localisation.</string>
+
+    <!-- Patient Form -->
+    <string name="patient_form_new_title">Nouveau patient</string>
+    <string name="patient_form_edit_title">Modifier le patient</string>
+    <string name="patient_field_nom">Nom *</string>
+    <string name="patient_field_prenom">Prénom *</string>
+    <string name="patient_field_origine">Origine / Ville</string>
+    <string name="patient_field_dossier">N° Dossier / IP (optionnel)</string>
+    <string name="patient_field_notes">Remarques cliniques (optionnel)</string>
+    <string name="patient_error_nom_required">Le nom est requis (1 à 80 caractères).</string>
+    <string name="patient_error_prenom_required">Le prénom est requis (1 à 80 caractères).</string>
+
+    <!-- Patient Detail -->
+    <string name="detail_back">Retour</string>
+    <string name="detail_edit_patient">Modifier le patient</string>
+    <string name="detail_delete_patient">Supprimer le patient</string>
+    <string name="detail_delete_patient_confirm_title">Supprimer ce dossier patient ?</string>
+    <string name="detail_delete_patient_confirm_body">Ce patient et toutes ses localisations de radiothérapie associées seront définitivement supprimés.</string>
+    <string name="detail_add_treatment">Ajouter une localisation</string>
+    <string name="detail_localisations_section">Localisations traitées</string>
+    <string name="detail_no_treatments_title">Aucune localisation enregistrée</string>
+    <string name="detail_no_treatments_subtitle">Ajoutez une localisation (ex. Sein, Prostate, Cavum) avec sa technique, sa dose totale, ses fractions et ses dates.</string>
+    <string name="detail_stat_localisations">Localisations</string>
+    <string name="detail_stat_dose">Dose cumulée</string>
+    <string name="detail_stat_fractions">Séances faites</string>
+    <string name="detail_origin_unspecified">Origine non précisée</string>
+
+    <!-- Treatment Card & Form -->
+    <string name="treatment_status_in_progress">En cours</string>
+    <string name="treatment_status_completed">Terminé</string>
+    <string name="treatment_dose_total">Dose totale</string>
+    <string name="treatment_dose_per_fraction">Dose / fraction</string>
+    <string name="treatment_dose_delivered">Délivrée</string>
+    <string name="treatment_fractions_label">Fractions (séances effectuées)</string>
+    <string name="treatment_add_session_today">+1 séance</string>
+    <string name="treatment_add_session_date">Date séance</string>
+    <string name="treatment_decrement_session">Retirer une séance</string>
+    <string name="treatment_session_dates_title">Dates des séances enregistrées</string>
+    <string name="treatment_edit">Modifier la localisation</string>
+    <string name="treatment_delete">Supprimer la localisation</string>
+    <string name="treatment_delete_confirm_title">Supprimer cette localisation ?</string>
+    <string name="treatment_delete_confirm_body">Cette localisation et l\u2019historique de ses séances seront définitivement supprimés.</string>
+    <string name="treatment_form_new_title">Nouvelle localisation</string>
+    <string name="treatment_form_edit_title">Modifier la localisation</string>
+    <string name="treatment_field_localisation">Localisation anatomique *</string>
+    <string name="treatment_field_technique">Technique de radiothérapie *</string>
+    <string name="treatment_field_dose_total">Dose totale (Gy) *</string>
+    <string name="treatment_field_fractions_planned">Fractions prévues (total) *</string>
+    <string name="treatment_field_fractions_completed">Fractions effectuées (séances faites) *</string>
+    <string name="treatment_field_start_date">Date de début *</string>
+    <string name="treatment_field_end_date">Date de fin / dernière séance</string>
+    <string name="treatment_field_notes">Notes techniques (énergie, remarques)</string>
+    <string name="treatment_error_localisation">Indiquez la localisation (1 à 120 caractères).</string>
+    <string name="treatment_error_technique">Indiquez la technique (1 à 60 caractères).</string>
+    <string name="treatment_error_dose">La dose totale doit être comprise entre 0.1 et 200 Gy.</string>
+    <string name="treatment_error_fractions_planned">Les fractions prévues doivent être entre 1 et 100.</string>
+    <string name="treatment_error_fractions_completed">Les fractions effectuées doivent être entre 0 et le total prévu.</string>
+    <string name="treatment_error_start_date">Sélectionnez une date de début valide.</string>
+
+    <!-- Treatments Tab -->
+    <string name="treatments_header_title">Localisations &amp; séances</string>
+    <string name="treatments_filter_all">Toutes</string>
+    <string name="treatments_empty_title">Aucun traitement enregistré</string>
+    <string name="treatments_empty_subtitle">Ouvrez un dossier patient pour ajouter une localisation de radiothérapie.</string>
+
+    <!-- Summary Tab -->
+    <string name="summary_header_title">Synthèse clinique</string>
+    <string name="summary_techniques_title">Répartition par technique</string>
+    <string name="summary_localisations_title">Localisations fréquentes</string>
+    <string name="summary_account_title">Compte synchronisé</string>
+    <string name="summary_sign_out">Se déconnecter</string>
+    <string name="summary_no_data">Ajoutez des traitements pour afficher les statistiques.</string>
+
+    <!-- Common Actions -->
+    <string name="action_save">Enregistrer</string>
+    <string name="action_cancel">Annuler</string>
+    <string name="action_delete">Supprimer</string>
+    <string name="action_retry">Réessayer</string>
+    <string name="action_ok">Confirmer</string>
+    <string name="action_close">Fermer</string>
+    <string name="action_clear_date">Effacer la date</string>
+    <string name="loading_label">Chargement des données…</string>
+</resources>
