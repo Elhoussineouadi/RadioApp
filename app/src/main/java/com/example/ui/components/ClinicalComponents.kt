@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
@@ -50,6 +53,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.AppointmentStatus
+import com.example.data.AppointmentType
+import com.example.data.CareStage
 import com.example.data.ClinicalDateUtils
 import com.example.ui.theme.ClinicalMonoLarge
 import com.example.ui.theme.ClinicalMonoMedium
@@ -327,6 +333,120 @@ fun StatusPill(
             )
         }
     }
+}
+
+@Composable
+fun CareStageBadge(
+    stage: CareStage,
+    modifier: Modifier = Modifier
+) {
+    val (bgColor, contentColor) = when (stage) {
+        CareStage.EN_ATTENTE -> StatusAmberBg to StatusAmber
+        CareStage.SIMULATION -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+        CareStage.PLANIFICATION -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+        CareStage.EN_TRAITEMENT -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+        CareStage.SUIVI -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(
+        color = bgColor,
+        shape = RoundedCornerShape(8.dp),
+        modifier = modifier
+    ) {
+        Text(
+            text = stage.label,
+            style = MaterialTheme.typography.labelSmall,
+            color = contentColor,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
+fun AppointmentTypeBadge(
+    type: AppointmentType,
+    modifier: Modifier = Modifier
+) {
+    val (bgColor, contentColor) = when (type) {
+        AppointmentType.SEANCE -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+        AppointmentType.SIMULATION -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+        AppointmentType.CONSULTATION -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+        AppointmentType.CONTROLE -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
+        AppointmentType.DOSIMETRIE -> StatusAmberBg to StatusAmber
+    }
+    Surface(
+        color = bgColor,
+        shape = RoundedCornerShape(8.dp),
+        modifier = modifier
+    ) {
+        Text(
+            text = type.label,
+            style = MaterialTheme.typography.labelSmall,
+            color = contentColor,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
+fun AppointmentStatusPill(
+    status: AppointmentStatus,
+    modifier: Modifier = Modifier
+) {
+    val (bgColor, contentColor) = when (status) {
+        AppointmentStatus.PLANIFIE -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
+        AppointmentStatus.CONFIRME -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+        AppointmentStatus.ARRIVE -> StatusAmberBg to StatusAmber
+        AppointmentStatus.TERMINE -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+        AppointmentStatus.ABSENT -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+        AppointmentStatus.ANNULE -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.outline
+    }
+    Surface(
+        color = bgColor,
+        shape = CircleShape,
+        modifier = modifier
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(contentColor)
+            )
+            Text(
+                text = status.label,
+                style = MaterialTheme.typography.labelSmall,
+                color = contentColor,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+fun dialPatientPhone(context: Context, rawPhone: String) {
+    val cleaned = rawPhone.trim()
+    if (cleaned.isEmpty()) return
+    val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleaned"))
+    runCatching { context.startActivity(intent) }
+}
+
+fun sharePlainText(context: Context, subject: String, text: String, chooserTitle: String) {
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, subject)
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    runCatching { context.startActivity(Intent.createChooser(intent, chooserTitle)) }
 }
 
 @Composable

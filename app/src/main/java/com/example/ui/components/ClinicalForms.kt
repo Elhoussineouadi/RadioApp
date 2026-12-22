@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.data.CareStage
 import com.example.data.ClinicalDateUtils
 import com.example.data.ClinicalPresets
 import com.example.data.Patient
@@ -58,7 +59,7 @@ import com.example.ui.theme.ClinicalMonoMedium
 import kotlin.math.abs
 
 @Composable
-private fun ClinicalFormDialogShell(
+internal fun ClinicalFormDialogShell(
     title: String,
     isSaving: Boolean,
     validationError: String?,
@@ -156,7 +157,7 @@ private fun ClinicalFormDialogShell(
 }
 
 @Composable
-private fun <T> PresetChipRow(
+internal fun <T> PresetChipRow(
     items: List<T>,
     isSelected: (T) -> Boolean,
     labelFor: (T) -> String,
@@ -188,6 +189,10 @@ fun PatientFormDialog(
     var nom by remember(initialPatient) { mutableStateOf(initialPatient?.nom ?: "") }
     var prenom by remember(initialPatient) { mutableStateOf(initialPatient?.prenom ?: "") }
     var origine by remember(initialPatient) { mutableStateOf(initialPatient?.origine ?: "") }
+    var phone by remember(initialPatient) { mutableStateOf(initialPatient?.phone ?: "") }
+    var careStage by remember(initialPatient) {
+        mutableStateOf(initialPatient?.resolvedCareStage() ?: CareStage.EN_ATTENTE)
+    }
     var dossierNumber by remember(initialPatient) { mutableStateOf(initialPatient?.dossierNumber ?: "") }
     var notes by remember(initialPatient) { mutableStateOf(initialPatient?.notes ?: "") }
     var validationError by remember { mutableStateOf<String?>(null) }
@@ -218,6 +223,8 @@ fun PatientFormDialog(
                         prenom = cleanPrenom,
                         origine = origine.trim(),
                         dossierNumber = dossierNumber.trim(),
+                        phone = phone.trim(),
+                        careStage = careStage,
                         notes = notes.trim()
                     )
                 )
@@ -245,6 +252,32 @@ fun PatientFormDialog(
                 .fillMaxWidth()
                 .testTag("patient_prenom_input")
         )
+
+        OutlinedTextField(
+            value = phone,
+            onValueChange = { if (it.length <= 30) phone = it },
+            label = { Text(stringResource(R.string.patient_field_phone)) },
+            placeholder = { Text("Ex. 06 12 34 56 78") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("patient_phone_input")
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = stringResource(R.string.patient_field_care_stage),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            PresetChipRow(
+                items = CareStage.entries,
+                isSelected = { careStage == it },
+                labelFor = { it.label },
+                onSelect = { careStage = it }
+            )
+        }
 
         OutlinedTextField(
             value = origine,
@@ -579,7 +612,7 @@ fun TreatmentFormDialog(
 }
 
 @Composable
-private fun DateFieldButton(
+internal fun DateFieldButton(
     label: String,
     value: String,
     onClick: () -> Unit,

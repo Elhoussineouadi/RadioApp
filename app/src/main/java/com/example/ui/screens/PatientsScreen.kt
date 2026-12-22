@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.Search
@@ -54,6 +55,7 @@ import com.example.data.ClinicalDateUtils
 import com.example.data.PatientWithTreatments
 import com.example.ui.PatientFilter
 import com.example.ui.PatientSort
+import com.example.ui.components.CareStageBadge
 import com.example.ui.components.ClinicalHeroSurface
 import com.example.ui.components.DoseArcGauge
 import com.example.ui.components.EmptyStateCard
@@ -102,8 +104,10 @@ fun PatientsScreen(
             } else {
                 entry.patient.nom.lowercase().contains(q) ||
                     entry.patient.prenom.lowercase().contains(q) ||
+                    entry.patient.phone.lowercase().contains(q) ||
                     entry.patient.origine.lowercase().contains(q) ||
                     entry.patient.dossierNumber.lowercase().contains(q) ||
+                    entry.patient.resolvedCareStage().label.lowercase().contains(q) ||
                     entry.treatments.any { tr ->
                         tr.localisation.lowercase().contains(q) ||
                             tr.technique.lowercase().contains(q)
@@ -316,6 +320,7 @@ private fun PatientClinicalCard(
 ) {
     val patient = entry.patient
     val latestTreatment = entry.treatments.firstOrNull()
+    val nextRdv = remember(entry.appointments) { entry.nextAppointment() }
 
     Card(
         shape = MaterialTheme.shapes.medium,
@@ -380,6 +385,38 @@ private fun PatientClinicalCard(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CareStageBadge(stage = patient.resolvedCareStage())
+                        if (nextRdv != null) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                                shape = CircleShape
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Event,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = "${ClinicalDateUtils.formatShortDate(nextRdv.date)} ${nextRdv.timeSlot}",
+                                        style = ClinicalMonoSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
                     }
                 }

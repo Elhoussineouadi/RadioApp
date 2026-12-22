@@ -50,6 +50,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.Appointment
+import com.example.data.AppointmentStatus
+import com.example.data.CareStage
 import com.example.data.ClinicalDateUtils
 import com.example.data.Patient
 import com.example.data.Treatment
@@ -251,11 +254,13 @@ fun TreatmentsOverviewScreen(
 fun ClinicalSummaryScreen(
     patients: List<Patient>,
     treatments: List<Treatment>,
+    appointments: List<Appointment>,
     userName: String?,
     userEmail: String?,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val todayIso = remember { ClinicalDateUtils.todayIso() }
     val totalPatients = patients.size
     val totalTreatments = treatments.size
     val completedTreatments = remember(treatments) { treatments.count { it.completedStatus() } }
@@ -266,6 +271,34 @@ fun ClinicalSummaryScreen(
         (totalFractionsDone.toFloat() / totalFractionsPlanned.toFloat()).coerceIn(0f, 1f)
     } else {
         0f
+    }
+
+    val todayActiveAppointments = remember(appointments, todayIso) {
+        appointments.filter { it.date == todayIso && it.resolvedStatus() != AppointmentStatus.ANNULE }
+    }
+    val waitingRoomNow = remember(todayActiveAppointments) {
+        todayActiveAppointments.count { it.resolvedStatus() == AppointmentStatus.ARRIVE }
+    }
+    val doneToday = remember(todayActiveAppointments) {
+        todayActiveAppointments.count { it.resolvedStatus() == AppointmentStatus.TERMINE }
+    }
+
+    val pipelineCounts = remember(patients) {
+        CareStage.entries.mapNotNull { stage ->
+            val count = patients.count { it.resolvedCareStage() == stage }
+            if (count > 0) stage.label to count else null
+        }
+    }
+
+    val activeAppointments = remember(appointments) {
+        appointments.filter { it.resolvedStatus() != AppointmentStatus.ANNULE }
+    }
+    val machineLoadCounts = remember(activeAppointments) {
+        activeAppointments.groupingBy { it.machineOrRoom.ifBlank { "Non précisée" } }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .map { it.key to it.value }
     }
 
     val techniqueCounts = remember(treatments) {
@@ -334,6 +367,32 @@ fun ClinicalSummaryScreen(
                 }
             }
 
+            item(key = "summary_kpis_today") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CompactKpiTile(
+                        label = "RDV aujourd'hui",
+                        value = todayActiveAppointments.size.toString(),
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    CompactKpiTile(
+                        label = "Salle d'attente",
+                        value = waitingRoomNow.toString(),
+                        accentColor = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    CompactKpiTile(
+                        label = "Effectués auj.",
+                        value = "$doneToday/${todayActiveAppointments.size}",
+                        accentColor = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
             item(key = "summary_kpis_row_1") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -358,6 +417,24 @@ fun ClinicalSummaryScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
+            }
+
+            item(key = "pipeline_breakdown") {
+                BreakdownCard(
+                    title = stringResource(R.string.summary_pipeline_title),
+                    entries = pipelineCounts,
+                    total = totalPatients,
+                    useTechniqueAccent = false
+                )
+            }
+
+            item(key = "machines_breakdown") {
+                BreakdownCard(
+                    title = stringResource(R.string.summary_machines_title),
+                    entries = machineLoadCounts,
+                    total = activeAppointments.size,
+                    useTechniqueAccent = false
+                )
             }
 
             item(key = "techniques_breakdown") {

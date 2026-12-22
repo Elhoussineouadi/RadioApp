@@ -3,32 +3,71 @@
 
     <!-- Auth Screen -->
     <string name="auth_title">RadioSuivi</string>
-    <string name="auth_subtitle">Suivi clinique de radiothérapie</string>
-    <string name="auth_description">Enregistrez l\u2019identité et l\u2019origine de vos patients, leurs localisations traitées avec dates, dose totale, fractions et techniques en toute sécurité.</string>
+    <string name="auth_subtitle">Secrétariat &amp; suivi de radiothérapie</string>
+    <string name="auth_description">Organisez le planning quotidien du service, les rendez-vous patients, les salles d\u2019accélérateur et le suivi complet des doses et fractions en toute sécurité.</string>
     <string name="auth_sign_in_google">Se connecter avec Google</string>
     <string name="auth_signing_in">Connexion en cours…</string>
-    <string name="auth_feature_identity">Nom, prénom &amp; origine</string>
-    <string name="auth_feature_localisations">Localisations &amp; dates</string>
-    <string name="auth_feature_dosimetry">Dose totale, fractions &amp; technique</string>
+    <string name="auth_feature_identity">Agenda RDV, accueil &amp; rappels patients</string>
+    <string name="auth_feature_localisations">Dossiers patients, téléphone &amp; parcours</string>
+    <string name="auth_feature_dosimetry">Localisations, dose totale, fractions &amp; techniques</string>
     <string name="auth_hero_desc">Illustration médicale de précision en radiothérapie</string>
 
     <!-- Navigation -->
+    <string name="nav_agenda">Agenda</string>
     <string name="nav_patients">Patients</string>
     <string name="nav_treatments">Traitements</string>
-    <string name="nav_summary">Synthèse</string>
+    <string name="nav_summary">Service</string>
+
+    <!-- Agenda / Secretary Screen -->
+    <string name="agenda_header_title">Planning &amp; RDV</string>
+    <string name="agenda_add_fab">Nouveau RDV</string>
+    <string name="agenda_scope_day">Jour</string>
+    <string name="agenda_scope_upcoming">À venir</string>
+    <string name="agenda_scope_all">Tous</string>
+    <string name="agenda_prev_day">Jour précédent</string>
+    <string name="agenda_next_day">Jour suivant</string>
+    <string name="agenda_pick_date">Choisir une date</string>
+    <string name="agenda_empty_day_title">Aucun rendez-vous prévu</string>
+    <string name="agenda_empty_day_subtitle">Planifiez une séance, un scanner de simulation ou une consultation pour organiser la journée du service.</string>
+    <string name="agenda_need_patient_notice">Ajoutez d\u2019abord un patient dans l\u2019onglet Patients pour planifier un rendez-vous.</string>
+    <string name="agenda_conflict_warning">Attention : créneau en doublon sur cette machine/salle</string>
+    <string name="agenda_action_call">Appeler le patient</string>
+    <string name="agenda_action_remind">Envoyer rappel RDV</string>
+    <string name="agenda_action_edit">Modifier le RDV</string>
+    <string name="agenda_action_delete">Supprimer le RDV</string>
+    <string name="agenda_delete_confirm_title">Supprimer ce rendez-vous ?</string>
+    <string name="agenda_delete_confirm_body">Ce rendez-vous sera définitivement retiré du planning du service.</string>
+
+    <!-- Appointment Form -->
+    <string name="appointment_form_new_title">Nouveau rendez-vous</string>
+    <string name="appointment_form_edit_title">Modifier le rendez-vous</string>
+    <string name="appointment_field_patient">Patient *</string>
+    <string name="appointment_field_type">Type de rendez-vous *</string>
+    <string name="appointment_field_treatment">Localisation liée (auto +1 séance)</string>
+    <string name="appointment_field_date">Date du RDV *</string>
+    <string name="appointment_field_time">Heure (HH:mm) *</string>
+    <string name="appointment_field_room">Machine / Salle *</string>
+    <string name="appointment_field_status">Statut</string>
+    <string name="appointment_field_notes">Consignes (vessie pleine, transport, bilan…)</string>
+    <string name="appointment_error_patient">Sélectionnez un patient.</string>
+    <string name="appointment_error_time">Entrez une heure valide au format HH:mm (ex. 09:30).</string>
+    <string name="appointment_error_room">Indiquez la salle ou l\u2019accélérateur.</string>
 
     <!-- Patients Screen -->
     <string name="patients_header_title">Dossiers patients</string>
-    <string name="patients_search_placeholder">Rechercher nom, origine, localisation…</string>
+    <string name="patients_search_placeholder">Nom, tél., origine, dossier, localisation…</string>
     <string name="patients_clear_search">Effacer la recherche</string>
     <string name="patients_filter_all">Tous</string>
     <string name="patients_filter_active">En cours</string>
     <string name="patients_filter_completed">Terminés</string>
     <string name="patients_add_fab">Nouveau patient</string>
     <string name="patients_empty_title">Aucun dossier patient</string>
-    <string name="patients_empty_subtitle">Ajoutez un patient pour suivre ses localisations de radiothérapie, ses dates, sa dose totale, ses fractions et sa technique.</string>
+    <string name="patients_empty_subtitle">Ajoutez un patient pour gérer ses rendez-vous, ses localisations de radiothérapie, sa dose totale et ses fractions.</string>
     <string name="patients_search_empty_title">Aucun résultat</string>
-    <string name="patients_search_empty_subtitle">Essayez un autre nom, une origine ou une localisation.</string>
+    <string name="patients_search_empty_subtitle">Essayez un autre nom, numéro de téléphone, origine ou localisation.</string>
+    <string name="patients_sort_recent">Récents</string>
+    <string name="patients_sort_name">A–Z</string>
+    <string name="patients_sort_active">En cours</string>
 
     <!-- Patient Form -->
     <string name="patient_form_new_title">Nouveau patient</string>
@@ -36,8 +75,10 @@
     <string name="patient_field_nom">Nom *</string>
     <string name="patient_field_prenom">Prénom *</string>
     <string name="patient_field_origine">Origine / Ville</string>
+    <string name="patient_field_phone">Téléphone (patient / famille)</string>
+    <string name="patient_field_care_stage">Étape dans le service</string>
     <string name="patient_field_dossier">N° Dossier / IP (optionnel)</string>
-    <string name="patient_field_notes">Remarques cliniques (optionnel)</string>
+    <string name="patient_field_notes">Remarques cliniques / accueil (optionnel)</string>
     <string name="patient_error_nom_required">Le nom est requis (1 à 80 caractères).</string>
     <string name="patient_error_prenom_required">Le prénom est requis (1 à 80 caractères).</string>
 
@@ -45,13 +86,12 @@
     <string name="detail_back">Retour</string>
     <string name="detail_share_patient">Partager la fiche clinique</string>
     <string name="detail_edit_patient">Modifier le patient</string>
-    <string name="patients_sort_recent">Récents</string>
-    <string name="patients_sort_name">A–Z</string>
-    <string name="patients_sort_active">En cours</string>
     <string name="detail_delete_patient">Supprimer le patient</string>
     <string name="detail_delete_patient_confirm_title">Supprimer ce dossier patient ?</string>
-    <string name="detail_delete_patient_confirm_body">Ce patient et toutes ses localisations de radiothérapie associées seront définitivement supprimés.</string>
+    <string name="detail_delete_patient_confirm_body">Ce patient, ses localisations de radiothérapie et ses rendez-vous associés seront définitivement supprimés.</string>
     <string name="detail_add_treatment">Ajouter une localisation</string>
+    <string name="detail_schedule_rdv">Planifier un RDV</string>
+    <string name="detail_appointments_section">Rendez-vous du patient</string>
     <string name="detail_localisations_section">Localisations traitées</string>
     <string name="detail_no_treatments_title">Aucune localisation enregistrée</string>
     <string name="detail_no_treatments_subtitle">Ajoutez une localisation (ex. Sein, Prostate, Cavum) avec sa technique, sa dose totale, ses fractions et ses dates.</string>
@@ -98,13 +138,15 @@
     <string name="treatments_empty_title">Aucun traitement enregistré</string>
     <string name="treatments_empty_subtitle">Ouvrez un dossier patient pour ajouter une localisation de radiothérapie.</string>
 
-    <!-- Summary Tab -->
-    <string name="summary_header_title">Synthèse clinique</string>
+    <!-- Service / Summary Tab -->
+    <string name="summary_header_title">Pilotage du service</string>
+    <string name="summary_pipeline_title">Parcours des patients</string>
+    <string name="summary_machines_title">Charge par machine / salle</string>
     <string name="summary_techniques_title">Répartition par technique</string>
     <string name="summary_localisations_title">Localisations fréquentes</string>
     <string name="summary_account_title">Compte synchronisé</string>
     <string name="summary_sign_out">Se déconnecter</string>
-    <string name="summary_no_data">Ajoutez des traitements pour afficher les statistiques.</string>
+    <string name="summary_no_data">Ajoutez des données pour afficher les indicateurs du service.</string>
 
     <!-- Common Actions -->
     <string name="action_save">Enregistrer</string>

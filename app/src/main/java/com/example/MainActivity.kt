@@ -25,9 +25,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.EventNote
 import androidx.compose.material.icons.outlined.MedicalServices
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material3.CircularProgressIndicator
@@ -68,15 +70,18 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.signOutUser
+import com.example.data.Appointment
 import com.example.data.Patient
 import com.example.data.RadiotherapyRepository
 import com.example.data.Treatment
 import com.example.ui.ClinicalUiState
 import com.example.ui.MainTab
 import com.example.ui.RadiotherapyViewModel
+import com.example.ui.components.AppointmentFormDialog
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.PatientFormDialog
 import com.example.ui.components.TreatmentFormDialog
+import com.example.ui.screens.AgendaScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ClinicalSummaryScreen
 import com.example.ui.screens.PatientDetailScreen
@@ -157,6 +162,9 @@ private fun AuthenticatedClinicalApp(
     val patientFilter by viewModel.patientFilter.collectAsStateWithLifecycle()
     val patientSort by viewModel.patientSort.collectAsStateWithLifecycle()
     val techniqueFilter by viewModel.techniqueFilter.collectAsStateWithLifecycle()
+    val agendaDate by viewModel.agendaDate.collectAsStateWithLifecycle()
+    val agendaScope by viewModel.agendaScope.collectAsStateWithLifecycle()
+    val agendaTypeFilter by viewModel.agendaTypeFilter.collectAsStateWithLifecycle()
     val selectedPatientId by viewModel.selectedPatientId.collectAsStateWithLifecycle()
     val activeTab by viewModel.activeTab.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
@@ -178,10 +186,22 @@ private fun AuthenticatedClinicalApp(
     var treatmentDialogPatientId by remember { mutableStateOf<String?>(null) }
     var editingTreatment by remember { mutableStateOf<Treatment?>(null) }
 
+    var showAppointmentDialog by remember { mutableStateOf(false) }
+    var editingAppointment by remember { mutableStateOf<Appointment?>(null) }
+    var appointmentPreselectedPatientId by remember { mutableStateOf<String?>(null) }
+
     val openNewPatientForm = {
         editingPatient = null
         showPatientDialog = true
     }
+
+    val openNewAppointmentForm: (String?) -> Unit = { prePatientId ->
+        editingAppointment = null
+        appointmentPreselectedPatientId = prePatientId
+        showAppointmentDialog = true
+    }
+
+    val successState = uiState as? ClinicalUiState.Success
 
     if (showPatientDialog) {
         PatientFormDialog(
@@ -230,7 +250,34 @@ private fun AuthenticatedClinicalApp(
         )
     }
 
-    val successState = uiState as? ClinicalUiState.Success
+    if (showAppointmentDialog && successState != null) {
+        AppointmentFormDialog(
+            patients = successState.patients,
+            treatments = successState.treatments,
+            initialAppointment = editingAppointment,
+            preselectedPatientId = appointmentPreselectedPatientId,
+            initialDateIso = agendaDate,
+            isSaving = isSaving,
+            onDismiss = {
+                showAppointmentDialog = false
+                editingAppointment = null
+                appointmentPreselectedPatientId = null
+            },
+            onSave = { input ->
+                viewModel.saveAppointment(
+                    existingAppointmentId = editingAppointment?.id,
+                    input = input
+                ) { success ->
+                    if (success) {
+                        showAppointmentDialog = false
+                        editingAppointment = null
+                        appointmentPreselectedPatientId = null
+                    }
+                }
+            }
+        )
+    }
+
     val selectedPatientEntry = remember(successState, selectedPatientId) {
         if (selectedPatientId == null) null
         else successState?.patientsWithTreatments?.firstOrNull { it.patient.id == selectedPatientId }
@@ -245,8 +292,8 @@ private fun AuthenticatedClinicalApp(
                     editingPatient = pat
                     showPatientDialog = true
                 },
-                onDeletePatient = { pat, trIds ->
-                    viewModel.deletePatient(pat.id, trIds) {}
+                onDeletePatient = { pat, trIds, apptIds ->
+                    viewModel.deletePatient(pat.id, trIds, apptIds) {}
                 },
                 onAddTreatment = {
                     editingTreatment = null
@@ -260,7 +307,17 @@ private fun AuthenticatedClinicalApp(
                 onLogSessionToday = viewModel::logSession,
                 onLogSessionWithDate = viewModel::logSession,
                 onDecrementSession = viewModel::decrementSession,
-                onRemoveSessionDate = viewModel::removeSessionDate
+                onRemoveSessionDate = viewModel::removeSessionDate,
+                onScheduleAppointment = {
+                    openNewAppointmentForm(selectedPatientEntry.patient.id)
+                },
+                onEditAppointment = { appt ->
+                    editingAppointment = appt
+                    appointmentPreselectedPatientId = selectedPatientEntry.patient.id
+                    showAppointmentDialog = true
+                },
+                onUpdateAppointmentStatus = viewModel::updateAppointmentStatus,
+                onDeleteAppointment = { appt -> viewModel.deleteAppointment(appt.id) }
             )
             SnackbarHost(
                 hostState = snackbarHostState,
@@ -276,6 +333,7 @@ private fun AuthenticatedClinicalApp(
         val useNavigationRail = maxWidth >= 600.dp
 
         val topTitle = when (activeTab) {
+            MainTab.AGENDA -> stringResource(R.string.agenda_header_title)
             MainTab.PATIENTS -> stringResource(R.string.patients_header_title)
             MainTab.TREATMENTS -> stringResource(R.string.treatments_header_title)
             MainTab.SUMMARY -> stringResource(R.string.summary_header_title)
@@ -327,15 +385,41 @@ private fun AuthenticatedClinicalApp(
                 }
             },
             floatingActionButton = {
-                if (activeTab == MainTab.PATIENTS) {
-                    ExtendedFloatingActionButton(
-                        onClick = openNewPatientForm,
-                        icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                        text = { Text(stringResource(R.string.patients_add_fab)) },
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.testTag("add_patient_fab")
-                    )
+                when (activeTab) {
+                    MainTab.AGENDA -> {
+                        val hasPatients = successState?.patients?.isNotEmpty() == true
+                        ExtendedFloatingActionButton(
+                            onClick = {
+                                if (hasPatients) openNewAppointmentForm(null)
+                                else openNewPatientForm()
+                            },
+                            icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                            text = {
+                                Text(
+                                    stringResource(
+                                        if (hasPatients) R.string.agenda_add_fab
+                                        else R.string.patients_add_fab
+                                    )
+                                )
+                            },
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.testTag("add_appointment_fab")
+                        )
+                    }
+
+                    MainTab.PATIENTS -> {
+                        ExtendedFloatingActionButton(
+                            onClick = openNewPatientForm,
+                            icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                            text = { Text(stringResource(R.string.patients_add_fab)) },
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.testTag("add_patient_fab")
+                        )
+                    }
+
+                    else -> Unit
                 }
             },
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -416,6 +500,32 @@ private fun AuthenticatedClinicalApp(
                                 label = "main_tab_transition"
                             ) { tab ->
                                 when (tab) {
+                                    MainTab.AGENDA -> {
+                                        AgendaScreen(
+                                            patients = state.patients,
+                                            treatments = state.treatments,
+                                            appointments = state.appointments,
+                                            agendaDate = agendaDate,
+                                            agendaScope = agendaScope,
+                                            typeFilter = agendaTypeFilter,
+                                            onSelectDate = viewModel::setAgendaDate,
+                                            onShiftDate = viewModel::shiftAgendaDate,
+                                            onSelectScope = viewModel::setAgendaScope,
+                                            onSelectTypeFilter = viewModel::setAgendaTypeFilter,
+                                            onOpenPatient = viewModel::openPatient,
+                                            onAddAppointment = { openNewAppointmentForm(null) },
+                                            onEditAppointment = { appt ->
+                                                editingAppointment = appt
+                                                appointmentPreselectedPatientId = null
+                                                showAppointmentDialog = true
+                                            },
+                                            onUpdateStatus = viewModel::updateAppointmentStatus,
+                                            onDeleteAppointment = { appt ->
+                                                viewModel.deleteAppointment(appt.id)
+                                            }
+                                        )
+                                    }
+
                                     MainTab.PATIENTS -> {
                                         PatientsScreen(
                                             items = state.patientsWithTreatments,
@@ -445,6 +555,7 @@ private fun AuthenticatedClinicalApp(
                                         ClinicalSummaryScreen(
                                             patients = state.patients,
                                             treatments = state.treatments,
+                                            appointments = state.appointments,
                                             userName = userName,
                                             userEmail = userEmail,
                                             onSignOut = {
@@ -467,12 +578,14 @@ private fun AuthenticatedClinicalApp(
 
 @Composable
 private fun tabLabel(tab: MainTab): String = when (tab) {
+    MainTab.AGENDA -> stringResource(R.string.nav_agenda)
     MainTab.PATIENTS -> stringResource(R.string.nav_patients)
     MainTab.TREATMENTS -> stringResource(R.string.nav_treatments)
     MainTab.SUMMARY -> stringResource(R.string.nav_summary)
 }
 
 private fun tabIcon(tab: MainTab, selected: Boolean) = when (tab) {
+    MainTab.AGENDA -> if (selected) Icons.Filled.EventNote else Icons.Outlined.EventNote
     MainTab.PATIENTS -> if (selected) Icons.Filled.People else Icons.Outlined.People
     MainTab.TREATMENTS -> if (selected) Icons.Filled.MedicalServices else Icons.Outlined.MedicalServices
     MainTab.SUMMARY -> if (selected) Icons.Filled.BarChart else Icons.Outlined.BarChart

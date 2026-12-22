@@ -3,6 +3,10 @@ package com.example.ui
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.Appointment
+import com.example.data.AppointmentInput
+import com.example.data.AppointmentStatus
+import com.example.data.AppointmentType
 import com.example.data.ClinicalDateUtils
 import com.example.data.Patient
 import com.example.data.PatientInput
@@ -26,6 +30,7 @@ sealed interface ClinicalUiState {
     data class Success(
         val patients: List<Patient>,
         val treatments: List<Treatment>,
+        val appointments: List<Appointment>,
         val patientsWithTreatments: List<PatientWithTreatments>
     ) : ClinicalUiState
 
@@ -44,7 +49,14 @@ enum class PatientSort {
     ACTIVE_FIRST
 }
 
+enum class AgendaScope {
+    DAY,
+    UPCOMING,
+    ALL
+}
+
 enum class MainTab {
+    AGENDA,
     PATIENTS,
     TREATMENTS,
     SUMMARY
@@ -67,10 +79,19 @@ class RadiotherapyViewModel(
     private val _techniqueFilter = MutableStateFlow<String?>(null)
     val techniqueFilter: StateFlow<String?> = _techniqueFilter.asStateFlow()
 
+    private val _agendaDate = MutableStateFlow(ClinicalDateUtils.todayIso())
+    val agendaDate: StateFlow<String> = _agendaDate.asStateFlow()
+
+    private val _agendaScope = MutableStateFlow(AgendaScope.DAY)
+    val agendaScope: StateFlow<AgendaScope> = _agendaScope.asStateFlow()
+
+    private val _agendaTypeFilter = MutableStateFlow<AppointmentType?>(null)
+    val agendaTypeFilter: StateFlow<AppointmentType?> = _agendaTypeFilter.asStateFlow()
+
     private val _selectedPatientId = MutableStateFlow<String?>(null)
     val selectedPatientId: StateFlow<String?> = _selectedPatientId.asStateFlow()
 
-    private val _activeTab = MutableStateFlow(MainTab.PATIENTS)
+    private val _activeTab = MutableStateFlow(MainTab.AGENDA)
     val activeTab: StateFlow<MainTab> = _activeTab.asStateFlow()
 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
@@ -81,18 +102,22 @@ class RadiotherapyViewModel(
 
     val uiState: StateFlow<ClinicalUiState> = combine(
         repository.observePatients(currentUserId),
-        repository.observeTreatments(currentUserId)
-    ) { patients, treatments ->
+        repository.observeTreatments(currentUserId),
+        repository.observeAppointments(currentUserId)
+    ) { patients, treatments, appointments ->
         val treatmentsByPatient = treatments.groupBy { it.patientId }
+        val appointmentsByPatient = appointments.groupBy { it.patientId }
         val combined = patients.map { patient ->
             PatientWithTreatments(
                 patient = patient,
-                treatments = treatmentsByPatient[patient.id].orEmpty()
+                treatments = treatmentsByPatient[patient.id].orEmpty(),
+                appointments = appointmentsByPatient[patient.id].orEmpty()
             )
         }
         ClinicalUiState.Success(
             patients = patients,
             treatments = treatments,
+            appointments = appointments,
             patientsWithTreatments = combined
         ) as ClinicalUiState
     }
@@ -105,7 +130,7 @@ class RadiotherapyViewModel(
             Log.w(TAG, "Error observing radiotherapy records", rootError)
             emit(
                 ClinicalUiState.Error(
-                    rootError.message ?: "Impossible de charger les dossiers cliniques."
+                    rootError.message ?: "Impossible de charger les données du service."
                 )
             )
         }
@@ -131,6 +156,26 @@ class RadiotherapyViewModel(
 
     fun setTechniqueFilter(technique: String?) {
         _techniqueFilter.value = technique
+    }
+
+    fun setAgendaDate(dateIso: String) {
+        if (ClinicalDateUtils.isValidIsoDate(dateIso)) {
+            _agendaDate.value = dateIso
+            _agendaScope.value = AgendaScope.DAY
+        }
+    }
+
+    fun shiftAgendaDate(daysDelta: Int) {
+        _agendaDate.value = ClinicalDateUtils.shiftIsoDate(_agendaDate.value, daysDelta)
+        _agendaScope.value = AgendaScope.DAY
+    }
+
+    fun setAgendaScope(scope: AgendaScope) {
+        _agendaScope.value = scope
+    }
+
+    fun setAgendaTypeFilter(type: AppointmentType?) {
+        _agendaTypeFilter.value = type
     }
 
     fun selectTab(tab: MainTab) {
@@ -177,10 +222,20 @@ class RadiotherapyViewModel(
         }
     }
 
-    fun deletePatient(patientId: String, treatmentIds: List<String>, onDeleted: () -> Unit) {
+    fun deletePatient(
+        patientId: String,
+        treatmentIds: List<String>,
+        appointmentIds: List<String>,
+        onDeleted: () -> Unit
+    ) {
         viewModelScope.launch {
             _isSaving.value = true
-            val result = repository.deletePatientWithTreatments(currentUserId, patientId, treatmentIds)
+            val result = repository.deletePatientWithRelated(
+                currentUserId,
+                patientId,
+                treatmentIds,
+                appointmentIds
+            )
             _isSaving.value = false
             result.onSuccess {
                 _selectedPatientId.value = null
@@ -302,6 +357,90 @@ class RadiotherapyViewModel(
                 _snackbarMessage.value = "Localisation supprimée."
             }.onFailure { err ->
                 _snackbarMessage.value = err.message ?: "Impossible de supprimer la localisation."
+            }
+        }
+    }
+
+    fun saveAppointment(
+        existingAppointmentId: String?,
+        input: AppointmentInput,
+        onComplete: (Boolean) -> Unit
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = if (existingAppointmentId == null) {
+                repository.createAppointment(currentUserId, input).map { Unit }
+            } else {
+                repository.updateAppointment(currentUserId, existingAppointmentId, input)
+            }
+            _isSaving.value = false
+            result.onSuccess {
+                _snackbarMessage.value = if (existingAppointmentId == null) {
+                    "Rendez-vous planifié (${ClinicalDateUtils.formatDisplayDate(input.date)} à ${input.timeSlot})."
+                } else {
+                    "Rendez-vous mis à jour."
+                }
+                onComplete(true)
+            }.onFailure { err ->
+                _snackbarMessage.value = err.message ?: "Erreur lors de l'enregistrement du rendez-vous."
+                onComplete(false)
+            }
+        }
+    }
+
+    fun updateAppointmentStatus(
+        appointment: Appointment,
+        newStatus: AppointmentStatus,
+        linkedTreatment: Treatment? = null
+    ) {
+        viewModelScope.launch {
+            val result = repository.updateAppointmentStatus(currentUserId, appointment.id, newStatus)
+            result.onSuccess {
+                val shouldLogFraction = newStatus == AppointmentStatus.TERMINE &&
+                    appointment.resolvedStatus() != AppointmentStatus.TERMINE &&
+                    appointment.resolvedType() == AppointmentType.SEANCE &&
+                    linkedTreatment != null &&
+                    linkedTreatment.fractionsCompleted < linkedTreatment.fractionsPlanned
+
+                if (shouldLogFraction && linkedTreatment != null) {
+                    val nextFractions = (linkedTreatment.fractionsCompleted + 1L)
+                        .coerceAtMost(linkedTreatment.fractionsPlanned)
+                    val updatedDates = (linkedTreatment.sessionDates + appointment.date)
+                        .filter { ClinicalDateUtils.isValidIsoDate(it) }
+                        .sorted()
+                        .take(100)
+                    val updatedEnd = if (linkedTreatment.endDate.isBlank() || appointment.date > linkedTreatment.endDate) {
+                        appointment.date
+                    } else {
+                        linkedTreatment.endDate
+                    }
+                    repository.updateTreatmentProgress(
+                        userId = currentUserId,
+                        treatment = linkedTreatment,
+                        newFractionsCompleted = nextFractions,
+                        newSessionDates = updatedDates,
+                        newEndDate = updatedEnd
+                    )
+                    _snackbarMessage.value =
+                        "RDV effectué — Séance $nextFractions/${linkedTreatment.fractionsPlanned} comptabilisée."
+                } else {
+                    _snackbarMessage.value = "Statut mis à jour : ${newStatus.label}."
+                }
+            }.onFailure { err ->
+                _snackbarMessage.value = err.message ?: "Impossible de modifier le statut du rendez-vous."
+            }
+        }
+    }
+
+    fun deleteAppointment(appointmentId: String) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.deleteAppointment(currentUserId, appointmentId)
+            _isSaving.value = false
+            result.onSuccess {
+                _snackbarMessage.value = "Rendez-vous supprimé."
+            }.onFailure { err ->
+                _snackbarMessage.value = err.message ?: "Impossible de supprimer le rendez-vous."
             }
         }
     }

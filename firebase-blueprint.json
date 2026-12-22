@@ -2,7 +2,7 @@
   "entities": {
     "Patient": {
       "title": "Patient",
-      "description": "Radiotherapy patient clinical identity record owned by a clinician user.",
+      "description": "Radiotherapy patient clinical & administrative record owned by a department clinician/secretary.",
       "type": "object",
       "properties": {
         "userId": {
@@ -25,9 +25,18 @@
           "type": "string",
           "description": "Optional clinical file or IP identifier, up to 40 characters."
         },
+        "phone": {
+          "type": "string",
+          "description": "Optional patient or family contact phone number, up to 30 characters."
+        },
+        "careStage": {
+          "type": "string",
+          "enum": ["EN_ATTENTE", "SIMULATION", "PLANIFICATION", "EN_TRAITEMENT", "SUIVI"],
+          "description": "Current stage in the radiotherapy department workflow."
+        },
         "notes": {
           "type": "string",
-          "description": "Optional clinical observations, up to 500 characters."
+          "description": "Optional clinical or administrative observations, up to 500 characters."
         },
         "createdAt": {
           "type": "string",
@@ -57,11 +66,11 @@
         },
         "localisation": {
           "type": "string",
-          "description": "Anatomical treatment localization (e.g., Sein gauche, Prostate, Cavum), 1 to 120 characters."
+          "description": "Anatomical treatment localization, 1 to 120 characters."
         },
         "technique": {
           "type": "string",
-          "description": "Radiotherapy technique (e.g., VMAT, IMRT, 3D-CRT, SBRT, SRS, Curiethérapie), 1 to 60 characters."
+          "description": "Radiotherapy technique (VMAT, IMRT, 3D-CRT, SBRT, etc.), 1 to 60 characters."
         },
         "doseTotalGy": {
           "type": "number",
@@ -69,11 +78,11 @@
         },
         "fractionsCompleted": {
           "type": "integer",
-          "description": "Number of completed radiotherapy sessions (fractions effectuées), 0 to 100 and <= fractionsPlanned."
+          "description": "Completed radiotherapy sessions, 0 to 100 and <= fractionsPlanned."
         },
         "fractionsPlanned": {
           "type": "integer",
-          "description": "Total planned number of radiotherapy fractions, 1 to 100."
+          "description": "Total planned radiotherapy fractions, 1 to 100."
         },
         "startDate": {
           "type": "string",
@@ -117,6 +126,74 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "Appointment": {
+      "title": "Appointment",
+      "description": "Scheduled radiotherapy department appointment managed by the secretary (session, simulation CT, consultation, dosimetry, follow-up).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID matching the parent user path."
+        },
+        "patientId": {
+          "type": "string",
+          "description": "Parent patient document ID in /users/{userId}/patients/{patientId}."
+        },
+        "treatmentId": {
+          "type": "string",
+          "description": "Optional linked treatment ID for radiotherapy session appointments, or empty string."
+        },
+        "date": {
+          "type": "string",
+          "description": "Appointment date in ISO YYYY-MM-DD format."
+        },
+        "timeSlot": {
+          "type": "string",
+          "description": "Appointment time in 24-hour HH:mm format."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["SEANCE", "SIMULATION", "CONSULTATION", "CONTROLE", "DOSIMETRIE"],
+          "description": "Clinical appointment category."
+        },
+        "machineOrRoom": {
+          "type": "string",
+          "description": "Assigned treatment bunker, accelerator, scanner, or consultation room, 1 to 80 characters."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PLANIFIE", "CONFIRME", "ARRIVE", "TERMINE", "ABSENT", "ANNULE"],
+          "description": "Live secretary tracking status for the appointment."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional preparation instructions or secretary remarks, up to 500 characters."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "patientId",
+        "treatmentId",
+        "date",
+        "timeSlot",
+        "type",
+        "machineOrRoom",
+        "status",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -127,6 +204,10 @@
     "/users/{userId}/treatments/{treatmentId}": {
       "schema": { "$ref": "#/entities/Treatment" },
       "description": "User-scoped radiotherapy treatment localizations linked to a patientId."
+    },
+    "/users/{userId}/appointments/{appointmentId}": {
+      "schema": { "$ref": "#/entities/Appointment" },
+      "description": "User-scoped radiotherapy department appointments linked to a patientId."
     }
   }
 }

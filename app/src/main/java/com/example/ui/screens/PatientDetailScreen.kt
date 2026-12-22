@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
@@ -28,8 +27,10 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MedicalServices
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
@@ -47,6 +48,7 @@ import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -63,10 +65,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.Appointment
+import com.example.data.AppointmentStatus
 import com.example.data.ClinicalDateUtils
 import com.example.data.Patient
 import com.example.data.PatientWithTreatments
 import com.example.data.Treatment
+import com.example.ui.components.CareStageBadge
 import com.example.ui.components.ClinicalDatePickerDialog
 import com.example.ui.components.ClinicalHeroSurface
 import com.example.ui.components.CompactKpiTile
@@ -77,6 +82,8 @@ import com.example.ui.components.FractionProgressBar
 import com.example.ui.components.PatientMonogramAvatar
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TechniqueBadge
+import com.example.ui.components.dialPatientPhone
+import com.example.ui.components.sharePlainText
 import com.example.ui.theme.ClinicalMonoMedium
 import com.example.ui.theme.ClinicalMonoSmall
 
@@ -86,23 +93,32 @@ fun PatientDetailScreen(
     entry: PatientWithTreatments,
     onBack: () -> Unit,
     onEditPatient: (Patient) -> Unit,
-    onDeletePatient: (Patient, List<String>) -> Unit,
+    onDeletePatient: (Patient, List<String>, List<String>) -> Unit,
     onAddTreatment: () -> Unit,
     onEditTreatment: (Treatment) -> Unit,
     onDeleteTreatment: (Treatment) -> Unit,
     onLogSessionToday: (Treatment) -> Unit,
     onLogSessionWithDate: (Treatment, String) -> Unit,
     onDecrementSession: (Treatment) -> Unit,
-    onRemoveSessionDate: (Treatment, Int) -> Unit
+    onRemoveSessionDate: (Treatment, Int) -> Unit,
+    onScheduleAppointment: () -> Unit,
+    onEditAppointment: (Appointment) -> Unit,
+    onUpdateAppointmentStatus: (Appointment, AppointmentStatus, Treatment?) -> Unit,
+    onDeleteAppointment: (Appointment) -> Unit
 ) {
     BackHandler(onBack = onBack)
 
     val context = LocalContext.current
     var showDeletePatientConfirm by remember { mutableStateOf(false) }
     var treatmentPendingDelete by remember { mutableStateOf<Treatment?>(null) }
+    var appointmentPendingDelete by remember { mutableStateOf<Appointment?>(null) }
     var treatmentForDateLog by remember { mutableStateOf<Treatment?>(null) }
 
     val patient = entry.patient
+    val treatmentMap = remember(entry.treatments) { entry.treatments.associateBy { it.id } }
+    val sortedAppointments = remember(entry.appointments) {
+        entry.appointments.sortedWith(compareByDescending<Appointment> { it.date }.thenByDescending { it.timeSlot })
+    }
 
     if (showDeletePatientConfirm) {
         DestructiveConfirmDialog(
@@ -110,9 +126,26 @@ fun PatientDetailScreen(
             body = stringResource(R.string.detail_delete_patient_confirm_body),
             onConfirm = {
                 showDeletePatientConfirm = false
-                onDeletePatient(patient, entry.treatments.map { it.id })
+                onDeletePatient(
+                    patient,
+                    entry.treatments.map { it.id },
+                    entry.appointments.map { it.id }
+                )
             },
             onDismiss = { showDeletePatientConfirm = false }
+        )
+    }
+
+    val pendingApptDelete = appointmentPendingDelete
+    if (pendingApptDelete != null) {
+        DestructiveConfirmDialog(
+            title = stringResource(R.string.agenda_delete_confirm_title),
+            body = stringResource(R.string.agenda_delete_confirm_body),
+            onConfirm = {
+                appointmentPendingDelete = null
+                onDeleteAppointment(pendingApptDelete)
+            },
+            onDismiss = { appointmentPendingDelete = null }
         )
     }
 
@@ -166,13 +199,11 @@ fun PatientDetailScreen(
                 actions = {
                     IconButton(
                         onClick = {
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, "Fiche radiothérapie — ${patient.fullName()}")
-                                putExtra(Intent.EXTRA_TEXT, entry.toClinicalSummaryText())
-                            }
-                            context.startActivity(
-                                Intent.createChooser(shareIntent, context.getString(R.string.detail_share_patient))
+                            sharePlainText(
+                                context = context,
+                                subject = "Fiche radiothérapie — ${patient.fullName()}",
+                                text = entry.toClinicalSummaryText(),
+                                chooserTitle = context.getString(R.string.detail_share_patient)
                             )
                         },
                         modifier = Modifier.testTag("detail_share_patient_button")
@@ -287,6 +318,8 @@ fun PatientDetailScreen(
                                             color = MaterialTheme.colorScheme.secondaryContainer
                                         )
                                     }
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    CareStageBadge(stage = patient.resolvedCareStage())
                                 }
                                 if (entry.treatments.isNotEmpty()) {
                                     DoseArcGauge(
@@ -296,6 +329,73 @@ fun PatientDetailScreen(
                                         gaugeSize = 84.dp,
                                         activeColor = MaterialTheme.colorScheme.secondaryContainer
                                     )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (patient.phone.isNotBlank()) {
+                                    Surface(
+                                        onClick = { dialPatientPhone(context, patient.phone) },
+                                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f),
+                                        shape = MaterialTheme.shapes.small,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("detail_call_patient_button")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center,
+                                            modifier = Modifier.padding(horizontal = 12.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Phone,
+                                                contentDescription = stringResource(R.string.agenda_action_call),
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = patient.phone,
+                                                style = ClinicalMonoSmall,
+                                                color = MaterialTheme.colorScheme.onPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                                Surface(
+                                    onClick = onScheduleAppointment,
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("detail_schedule_rdv_button")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Event,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = stringResource(R.string.detail_schedule_rdv),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
                             }
 
@@ -339,6 +439,52 @@ fun PatientDetailScreen(
                             value = "${entry.totalFractionsCompleted()}/${entry.totalFractionsPlanned()}",
                             accentColor = MaterialTheme.colorScheme.tertiary,
                             modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                item(key = "patient_appointments_header") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${stringResource(R.string.detail_appointments_section)} (${sortedAppointments.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        TextButton(onClick = onScheduleAppointment) {
+                            Icon(
+                                imageVector = Icons.Filled.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(stringResource(R.string.agenda_add_fab))
+                        }
+                    }
+                }
+
+                if (sortedAppointments.isNotEmpty()) {
+                    items(
+                        items = sortedAppointments,
+                        key = { "appt_${it.id}" }
+                    ) { appt ->
+                        val linked = appt.treatmentId.takeIf { it.isNotBlank() }?.let { treatmentMap[it] }
+                        AppointmentCard(
+                            appointment = appt,
+                            patient = patient,
+                            linkedTreatment = linked,
+                            hasConflict = false,
+                            showDateBadge = true,
+                            showPatientHeader = false,
+                            onOpenPatient = null,
+                            onUpdateStatus = { st -> onUpdateAppointmentStatus(appt, st, linked) },
+                            onEdit = { onEditAppointment(appt) },
+                            onDelete = { appointmentPendingDelete = appt }
                         )
                     }
                 }

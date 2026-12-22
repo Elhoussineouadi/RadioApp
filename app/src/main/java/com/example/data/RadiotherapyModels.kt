@@ -6,9 +6,50 @@ import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+
+enum class CareStage(val code: String, val label: String) {
+    EN_ATTENTE("EN_ATTENTE", "En attente"),
+    SIMULATION("SIMULATION", "Scanner Sim"),
+    PLANIFICATION("PLANIFICATION", "Dosimétrie"),
+    EN_TRAITEMENT("EN_TRAITEMENT", "En traitement"),
+    SUIVI("SUIVI", "Terminé / Suivi");
+
+    companion object {
+        fun fromCode(raw: String?): CareStage =
+            entries.firstOrNull { it.code == raw } ?: EN_ATTENTE
+    }
+}
+
+enum class AppointmentType(val code: String, val label: String, val defaultRoom: String) {
+    SEANCE("SEANCE", "Séance RT", "Accélérateur 1 (LINAC 1)"),
+    SIMULATION("SIMULATION", "Scanner Sim", "Scanner Simulation"),
+    CONSULTATION("CONSULTATION", "Consultation", "Salle Consultation"),
+    CONTROLE("CONTROLE", "Contrôle / Fin", "Salle Consultation"),
+    DOSIMETRIE("DOSIMETRIE", "Dosimétrie", "Unité Dosimétrie");
+
+    companion object {
+        fun fromCode(raw: String?): AppointmentType =
+            entries.firstOrNull { it.code == raw } ?: SEANCE
+    }
+}
+
+enum class AppointmentStatus(val code: String, val label: String) {
+    PLANIFIE("PLANIFIE", "Prévu"),
+    CONFIRME("CONFIRME", "Confirmé"),
+    ARRIVE("ARRIVE", "Arrivé"),
+    TERMINE("TERMINE", "Effectué"),
+    ABSENT("ABSENT", "Absent"),
+    ANNULE("ANNULE", "Annulé");
+
+    companion object {
+        fun fromCode(raw: String?): AppointmentStatus =
+            entries.firstOrNull { it.code == raw } ?: PLANIFIE
+    }
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -19,10 +60,14 @@ data class Patient(
     val prenom: String = "",
     val origine: String = "",
     val dossierNumber: String = "",
+    val phone: String = "",
+    val careStage: String = CareStage.EN_TRAITEMENT.code,
     val notes: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    fun resolvedCareStage(): CareStage = CareStage.fromCode(careStage)
+
     fun fullName(): String {
         val last = nom.trim().uppercase(Locale.FRENCH)
         val first = prenom.trim()
@@ -81,11 +126,48 @@ data class Treatment(
         fractionsPlanned > 0L && fractionsCompleted >= fractionsPlanned
 }
 
+@Keep
+@IgnoreExtraProperties
+data class Appointment(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val patientId: String = "",
+    val treatmentId: String = "",
+    val date: String = "",
+    val timeSlot: String = "09:00",
+    val type: String = AppointmentType.SEANCE.code,
+    val machineOrRoom: String = "Accélérateur 1 (LINAC 1)",
+    val status: String = AppointmentStatus.PLANIFIE.code,
+    val notes: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun resolvedType(): AppointmentType = AppointmentType.fromCode(type)
+    fun resolvedStatus(): AppointmentStatus = AppointmentStatus.fromCode(status)
+
+    fun toReminderMessage(patient: Patient?, treatment: Treatment?): String = buildString {
+        val name = patient?.fullName()?.ifBlank { "Madame/Monsieur" } ?: "Madame/Monsieur"
+        append("Bonjour $name, rappel de votre rendez-vous au service de radiothérapie ")
+        append("le ${ClinicalDateUtils.formatDisplayDate(date)} à $timeSlot ")
+        append("(${resolvedType().label}")
+        if (treatment != null && treatment.localisation.isNotBlank()) {
+            append(" — ${treatment.localisation}")
+        }
+        append(", $machineOrRoom).")
+        if (notes.isNotBlank()) {
+            append(" Consigne : $notes.")
+        }
+        append(" Merci de vous présenter 15 minutes avant l'heure prévue.")
+    }
+}
+
 data class PatientInput(
     val nom: String,
     val prenom: String,
     val origine: String,
     val dossierNumber: String,
+    val phone: String,
+    val careStage: CareStage,
     val notes: String
 )
 
@@ -101,9 +183,21 @@ data class TreatmentInput(
     val notes: String
 )
 
+data class AppointmentInput(
+    val patientId: String,
+    val treatmentId: String,
+    val date: String,
+    val timeSlot: String,
+    val type: AppointmentType,
+    val machineOrRoom: String,
+    val status: AppointmentStatus,
+    val notes: String
+)
+
 data class PatientWithTreatments(
     val patient: Patient,
-    val treatments: List<Treatment>
+    val treatments: List<Treatment>,
+    val appointments: List<Appointment> = emptyList()
 ) {
     fun totalDoseGy(): Double = treatments.sumOf { it.doseTotalGy }
     fun deliveredDoseGy(): Double = treatments.sumOf { it.deliveredDoseGy() }
@@ -116,12 +210,23 @@ data class PatientWithTreatments(
     fun hasActiveTreatment(): Boolean = treatments.any { !it.completedStatus() }
     fun allCompleted(): Boolean = treatments.isNotEmpty() && treatments.all { it.completedStatus() }
 
+    fun nextAppointment(todayIso: String = ClinicalDateUtils.todayIso()): Appointment? =
+        appointments
+            .filter {
+                it.date >= todayIso &&
+                    it.resolvedStatus() !in setOf(AppointmentStatus.TERMINE, AppointmentStatus.ANNULE)
+            }
+            .sortedWith(compareBy<Appointment> { it.date }.thenBy { it.timeSlot })
+            .firstOrNull()
+
     fun toClinicalSummaryText(): String = buildString {
         appendLine("FICHE RADIOTHÉRAPIE — RadioSuivi")
         appendLine("────────────────────────────")
         appendLine("Patient : ${patient.fullName()}")
         if (patient.origine.isNotBlank()) appendLine("Origine : ${patient.origine}")
+        if (patient.phone.isNotBlank()) appendLine("Tél : ${patient.phone}")
         if (patient.dossierNumber.isNotBlank()) appendLine("N° Dossier : ${patient.dossierNumber}")
+        appendLine("Étape parcours : ${patient.resolvedCareStage().label}")
         if (patient.notes.isNotBlank()) appendLine("Notes : ${patient.notes}")
         appendLine()
         if (treatments.isEmpty()) {
@@ -146,6 +251,14 @@ data class PatientWithTreatments(
                 }
                 if (tr.notes.isNotBlank()) appendLine("   • Notes : ${tr.notes}")
             }
+        }
+        val upcoming = nextAppointment()
+        if (upcoming != null) {
+            appendLine()
+            appendLine(
+                "Prochain RDV : ${ClinicalDateUtils.formatDisplayDate(upcoming.date)} à ${upcoming.timeSlot} " +
+                    "(${upcoming.resolvedType().label} — ${upcoming.machineOrRoom})"
+            )
         }
     }.trimEnd()
 }
@@ -174,6 +287,21 @@ object ClinicalPresets {
         "Rachis / Os"
     )
 
+    val roomsAndMachines = listOf(
+        "Accélérateur 1 (LINAC 1)",
+        "Accélérateur 2 (LINAC 2)",
+        "Scanner Simulation",
+        "Salle Consultation",
+        "Unité Dosimétrie",
+        "Salle Curiethérapie"
+    )
+
+    val timeSlots = listOf(
+        "08:00", "08:30", "09:00", "09:30", "10:00", "10:30",
+        "11:00", "11:30", "12:00", "13:30", "14:00", "14:30",
+        "15:00", "15:30", "16:00", "16:30"
+    )
+
     val dosePresetsGy = listOf(20.0, 30.0, 40.05, 50.0, 60.0, 66.0, 70.0, 74.0)
 
     val fractionPresets = listOf(5L, 10L, 15L, 20L, 25L, 30L, 33L, 35L)
@@ -181,10 +309,20 @@ object ClinicalPresets {
 
 object ClinicalDateUtils {
     private val isoRegex = Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    private val timeSlotRegex = Regex("^([01][0-9]|2[0-3]):[0-5][0-9]$")
 
     fun todayIso(): String {
         val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         return sdf.format(Date())
+    }
+
+    fun shiftIsoDate(iso: String, daysDelta: Int): String {
+        val millis = isoToMillisUtc(iso) ?: isoToMillisUtc(todayIso()) ?: System.currentTimeMillis()
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            timeInMillis = millis
+            add(Calendar.DAY_OF_MONTH, daysDelta)
+        }
+        return millisToIsoUtc(cal.timeInMillis)
     }
 
     fun millisToIsoUtc(millis: Long): String {
@@ -209,10 +347,25 @@ object ClinicalDateUtils {
 
     fun isValidIsoDate(value: String): Boolean = isoRegex.matches(value)
 
+    fun isValidTimeSlot(value: String): Boolean = timeSlotRegex.matches(value)
+
     fun formatDisplayDate(iso: String): String {
         if (!isValidIsoDate(iso)) return iso
         val parts = iso.split("-")
         return "${parts[2]}/${parts[1]}/${parts[0]}"
+    }
+
+    fun formatDayHeader(iso: String): String {
+        val today = todayIso()
+        val tomorrow = shiftIsoDate(today, 1)
+        val yesterday = shiftIsoDate(today, -1)
+        val display = formatDisplayDate(iso)
+        return when (iso) {
+            today -> "Aujourd'hui • $display"
+            tomorrow -> "Demain • $display"
+            yesterday -> "Hier • $display"
+            else -> display
+        }
     }
 
     fun formatShortDate(iso: String): String {

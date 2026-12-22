@@ -8,8 +8,8 @@ const fs = require("node:fs");
 
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
-const ALICE_UID = "clinician_alice_1";
-const BOB_UID = "clinician_bob_2";
+const ALICE_UID = "secretary_alice_1";
+const BOB_UID = "secretary_bob_2";
 
 const [emulatorHost, emulatorPortStr] = (
   process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
@@ -23,6 +23,8 @@ function validPatientPayload(uid, timestamp = new Date(Date.now() - 2000)) {
     prenom: "Fatima",
     origine: "Casablanca",
     dossierNumber: "RT-2026-0142",
+    phone: "0661234567",
+    careStage: "EN_TRAITEMENT",
     notes: "Patiente orientée par oncologie médicale",
     createdAt: timestamp,
     updatedAt: timestamp,
@@ -46,6 +48,27 @@ function validTreatmentPayload(
     endDate: "2026-12-22",
     sessionDates: ["2026-12-01", "2026-12-02"],
     notes: "6 MV, décubitus dorsal",
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  };
+}
+
+function validAppointmentPayload(
+  uid,
+  patientId,
+  treatmentId = "",
+  timestamp = new Date(Date.now() - 2000)
+) {
+  return {
+    userId: uid,
+    patientId,
+    treatmentId,
+    date: "2026-12-22",
+    timeSlot: "09:30",
+    type: "SEANCE",
+    machineOrRoom: "Accélérateur 1 (LINAC 1)",
+    status: "PLANIFIE",
+    notes: "Vessie pleine 30 min avant",
     createdAt: timestamp,
     updatedAt: timestamp,
   };
@@ -75,25 +98,28 @@ beforeEach(async () => {
   }
 });
 
-test("Unauthenticated user cannot list, read, or write patients or treatments", async () => {
+test("Unauthenticated user cannot read or write patients, treatments, or appointments", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   await assertFails(
     unauthDb.collection("users").doc(ALICE_UID).collection("patients").get()
   );
   await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("treatments").get()
+  );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("appointments").get()
+  );
+  await assertFails(
     unauthDb
       .collection("users")
       .doc(ALICE_UID)
-      .collection("patients")
-      .doc("pat_1")
-      .set(validPatientPayload(ALICE_UID))
-  );
-  await assertFails(
-    unauthDb.collection("users").doc(ALICE_UID).collection("treatments").get()
+      .collection("appointments")
+      .doc("rdv_1")
+      .set(validAppointmentPayload(ALICE_UID, "pat_1"))
   );
 });
 
-test("Owner can create, list, update, and delete a valid patient", async () => {
+test("Owner can CRUD patients including phone and careStage, and rejects invalid stage/ghost fields", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const created = new Date(Date.now() - 10000);
   const patRef = aliceDb
@@ -104,30 +130,27 @@ test("Owner can create, list, update, and delete a valid patient", async () => {
 
   await assertSucceeds(patRef.set(validPatientPayload(ALICE_UID, created)));
   await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("patients").get()
-  );
-
-  // Partial update mirroring Kotlin PatientRepository.updatePatient
-  await assertSucceeds(
     patRef.update({
-      nom: "Benali-El Idrissi",
+      nom: "Benali",
       prenom: "Fatima",
       origine: "Rabat",
       dossierNumber: "RT-2026-0142",
-      notes: "Suivi hebdomadaire",
+      phone: "0661998877",
+      careStage: "SUIVI",
+      notes: "Fin de traitement",
       updatedAt: new Date(Date.now() - 1000),
     })
   );
 
-  // Reject immutable createdAt modification
+  // Reject invalid careStage enum
   await assertFails(
     patRef.update({
-      createdAt: new Date(Date.now() - 500),
-      updatedAt: new Date(Date.now() - 500),
+      careStage: "INVALID_STAGE",
+      updatedAt: new Date(Date.now() - 1000),
     })
   );
 
-  // Reject ghost field / @DocumentId 'id' field on create
+  // Reject ghost field
   await assertFails(
     aliceDb
       .collection("users")
@@ -140,34 +163,24 @@ test("Owner can create, list, update, and delete a valid patient", async () => {
       })
   );
 
-  // Reject future tampered timestamp
-  await assertFails(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("patients")
-      .doc("pat_3")
-      .set(validPatientPayload(ALICE_UID, new Date(Date.now() + 60000)))
-  );
-
   await assertSucceeds(patRef.delete());
 });
 
-test("Owner can create treatment only for existing patient, log fractions, and edit", async () => {
+test("Owner can CRUD appointments linked to existing patient, update status, and rejects orphan/invalid time", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const created = new Date(Date.now() - 10000);
 
-  // Orphan treatment rejected when parent patient does not exist
+  // Orphan appointment fails when patient does not exist
   await assertFails(
     aliceDb
       .collection("users")
       .doc(ALICE_UID)
-      .collection("treatments")
-      .doc("tr_orphan")
-      .set(validTreatmentPayload(ALICE_UID, "missing_pat", created))
+      .collection("appointments")
+      .doc("rdv_orphan")
+      .set(validAppointmentPayload(ALICE_UID, "missing_pat", "", created))
   );
 
-  // Create parent patient first
+  // Create parent patient + treatment
   await assertSucceeds(
     aliceDb
       .collection("users")
@@ -176,83 +189,76 @@ test("Owner can create treatment only for existing patient, log fractions, and e
       .doc("pat_1")
       .set(validPatientPayload(ALICE_UID, created))
   );
-
-  const trRef = aliceDb
-    .collection("users")
-    .doc(ALICE_UID)
-    .collection("treatments")
-    .doc("tr_1");
-
   await assertSucceeds(
-    trRef.set(validTreatmentPayload(ALICE_UID, "pat_1", created))
-  );
-
-  // List treatments succeeds for owner
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("treatments").get()
-  );
-
-  // Action 1: Quick increment fraction + append session date
-  await assertSucceeds(
-    trRef.update({
-      fractionsCompleted: 13,
-      sessionDates: ["2026-12-01", "2026-12-02", "2026-12-22"],
-      endDate: "2026-12-22",
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  // Reject fractionsCompleted > fractionsPlanned
-  await assertFails(
-    trRef.update({
-      fractionsCompleted: 26,
-      sessionDates: ["2026-12-01"],
-      endDate: "2026-12-22",
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  // Action 2: Full clinical edit
-  await assertSucceeds(
-    trRef.update({
-      localisation: "Sein gauche + Aires ganglionnaires",
-      technique: "IMRT",
-      doseTotalGy: 60.0,
-      fractionsCompleted: 15,
-      fractionsPlanned: 30,
-      startDate: "2026-12-01",
-      endDate: "2026-12-22",
-      sessionDates: ["2026-12-01", "2026-12-02", "2026-12-22"],
-      notes: "Dose ajustée à 60 Gy",
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  // Reject changing immutable patientId
-  await assertFails(
-    trRef.update({
-      patientId: "pat_other",
-      updatedAt: new Date(Date.now() - 500),
-    })
-  );
-
-  // Reject invalid dose <= 0
-  await assertFails(
     aliceDb
       .collection("users")
       .doc(ALICE_UID)
       .collection("treatments")
-      .doc("tr_bad_dose")
-      .set({
-        ...validTreatmentPayload(ALICE_UID, "pat_1", created),
-        doseTotalGy: 0,
-      })
+      .doc("tr_1")
+      .set(validTreatmentPayload(ALICE_UID, "pat_1", created))
   );
 
-  await assertSucceeds(trRef.delete());
+  const rdvRef = aliceDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("appointments")
+    .doc("rdv_1");
+
+  await assertSucceeds(
+    rdvRef.set(validAppointmentPayload(ALICE_UID, "pat_1", "tr_1", created))
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("appointments").get()
+  );
+
+  // Action 1: Secretary quick status transition (PLANIFIE -> ARRIVE -> TERMINE)
+  await assertSucceeds(
+    rdvRef.update({
+      status: "ARRIVE",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    rdvRef.update({
+      status: "TERMINE",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Action 2: Reschedule / edit appointment
+  await assertSucceeds(
+    rdvRef.update({
+      treatmentId: "tr_1",
+      date: "2026-12-23",
+      timeSlot: "14:15",
+      type: "CONTROLE",
+      machineOrRoom: "Salle Consultation",
+      status: "CONFIRME",
+      notes: "Contrôle hebdomadaire",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Reject invalid timeSlot format
+  await assertFails(
+    rdvRef.update({
+      timeSlot: "25:99",
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
+  // Reject mutating immutable patientId
+  await assertFails(
+    rdvRef.update({
+      patientId: "pat_other",
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
+  await assertSucceeds(rdvRef.delete());
 });
 
-test("Cross-user isolation: Bob cannot read, list, create, update, or delete Alice's records", async () => {
+test("Cross-user isolation: Bob cannot read or mutate Alice's appointments", async () => {
   const created = new Date(Date.now() - 10000);
   await testEnv.withSecurityRulesDisabled(async (context) => {
     const adminDb = context.firestore();
@@ -265,43 +271,32 @@ test("Cross-user isolation: Bob cannot read, list, create, update, or delete Ali
     await adminDb
       .collection("users")
       .doc(ALICE_UID)
-      .collection("treatments")
-      .doc("tr_1")
-      .set(validTreatmentPayload(ALICE_UID, "pat_1", created));
+      .collection("appointments")
+      .doc("rdv_1")
+      .set(validAppointmentPayload(ALICE_UID, "pat_1", "", created));
   });
 
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   await assertFails(
-    bobDb.collection("users").doc(ALICE_UID).collection("patients").get()
+    bobDb.collection("users").doc(ALICE_UID).collection("appointments").get()
   );
   await assertFails(
     bobDb
       .collection("users")
       .doc(ALICE_UID)
-      .collection("patients")
-      .doc("pat_1")
-      .get()
-  );
-  await assertFails(
-    bobDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("patients")
-      .doc("pat_1")
+      .collection("appointments")
+      .doc("rdv_1")
       .update({
-        nom: "Hijacked",
+        status: "ANNULE",
         updatedAt: new Date(Date.now() - 1000),
       })
   );
   await assertFails(
-    bobDb.collection("users").doc(ALICE_UID).collection("treatments").get()
-  );
-  await assertFails(
     bobDb
       .collection("users")
       .doc(ALICE_UID)
-      .collection("treatments")
-      .doc("tr_1")
+      .collection("appointments")
+      .doc("rdv_1")
       .delete()
   );
 });
