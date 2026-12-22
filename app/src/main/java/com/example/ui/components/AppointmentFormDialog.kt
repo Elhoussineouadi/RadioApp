@@ -41,6 +41,7 @@ fun AppointmentFormDialog(
     initialAppointment: Appointment? = null,
     preselectedPatientId: String? = null,
     initialDateIso: String = ClinicalDateUtils.todayIso(),
+    initialMachineOrRoom: String? = null,
     isSaving: Boolean,
     onDismiss: () -> Unit,
     onSave: (AppointmentInput) -> Unit
@@ -65,8 +66,12 @@ fun AppointmentFormDialog(
     var timeSlot by remember(initialAppointment) {
         mutableStateOf(initialAppointment?.timeSlot?.ifBlank { "09:00" } ?: "09:00")
     }
-    var machineOrRoom by remember(initialAppointment) {
-        mutableStateOf(initialAppointment?.machineOrRoom?.ifBlank { selectedType.defaultRoom } ?: selectedType.defaultRoom)
+    var machineOrRoom by remember(initialAppointment, initialMachineOrRoom) {
+        mutableStateOf(
+            initialAppointment?.machineOrRoom?.ifBlank { selectedType.defaultRoom }
+                ?: initialMachineOrRoom?.takeIf { it.isNotBlank() }
+                ?: selectedType.defaultRoom
+        )
     }
     var status by remember(initialAppointment) {
         mutableStateOf(initialAppointment?.resolvedStatus() ?: AppointmentStatus.PLANIFIE)

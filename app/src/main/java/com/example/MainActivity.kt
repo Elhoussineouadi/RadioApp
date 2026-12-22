@@ -165,6 +165,7 @@ private fun AuthenticatedClinicalApp(
     val agendaDate by viewModel.agendaDate.collectAsStateWithLifecycle()
     val agendaScope by viewModel.agendaScope.collectAsStateWithLifecycle()
     val agendaTypeFilter by viewModel.agendaTypeFilter.collectAsStateWithLifecycle()
+    val agendaMachineFilter by viewModel.agendaMachineFilter.collectAsStateWithLifecycle()
     val selectedPatientId by viewModel.selectedPatientId.collectAsStateWithLifecycle()
     val activeTab by viewModel.activeTab.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
@@ -257,6 +258,7 @@ private fun AuthenticatedClinicalApp(
             initialAppointment = editingAppointment,
             preselectedPatientId = appointmentPreselectedPatientId,
             initialDateIso = agendaDate,
+            initialMachineOrRoom = agendaMachineFilter,
             isSaving = isSaving,
             onDismiss = {
                 showAppointmentDialog = false
@@ -508,10 +510,12 @@ private fun AuthenticatedClinicalApp(
                                             agendaDate = agendaDate,
                                             agendaScope = agendaScope,
                                             typeFilter = agendaTypeFilter,
+                                            machineFilter = agendaMachineFilter,
                                             onSelectDate = viewModel::setAgendaDate,
                                             onShiftDate = viewModel::shiftAgendaDate,
                                             onSelectScope = viewModel::setAgendaScope,
                                             onSelectTypeFilter = viewModel::setAgendaTypeFilter,
+                                            onSelectMachineFilter = viewModel::setAgendaMachineFilter,
                                             onOpenPatient = viewModel::openPatient,
                                             onAddAppointment = { openNewAppointmentForm(null) },
                                             onEditAppointment = { appt ->

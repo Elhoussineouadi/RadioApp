@@ -19,14 +19,28 @@
     <string name="nav_summary">Service</string>
 
     <!-- Agenda / Secretary Screen -->
-    <string name="agenda_header_title">Planning &amp; RDV</string>
+    <string name="agenda_header_title">Calendrier &amp; RDV</string>
     <string name="agenda_add_fab">Nouveau RDV</string>
     <string name="agenda_scope_day">Jour</string>
     <string name="agenda_scope_upcoming">À venir</string>
     <string name="agenda_scope_all">Tous</string>
+    <string name="agenda_calendar_mode_week">Semaine</string>
+    <string name="agenda_calendar_mode_month">Mois</string>
+    <string name="agenda_calendar_today">Aujourd\u2019hui</string>
+    <string name="agenda_prev_month">Mois précédent</string>
+    <string name="agenda_next_month">Mois suivant</string>
+    <string name="agenda_prev_week">Semaine précédente</string>
+    <string name="agenda_next_week">Semaine suivante</string>
     <string name="agenda_prev_day">Jour précédent</string>
     <string name="agenda_next_day">Jour suivant</string>
     <string name="agenda_pick_date">Choisir une date</string>
+    <string name="agenda_all_machines">Toutes salles</string>
+    <string name="agenda_period_morning">Matin (avant 13h)</string>
+    <string name="agenda_period_afternoon">Après-midi (dès 13h)</string>
+    <string name="agenda_legend_planned">Prévu</string>
+    <string name="agenda_legend_waiting">En salle</string>
+    <string name="agenda_legend_done">Effectué</string>
+    <string name="agenda_legend_conflict">Conflit</string>
     <string name="agenda_empty_day_title">Aucun rendez-vous prévu</string>
     <string name="agenda_empty_day_subtitle">Planifiez une séance, un scanner de simulation ou une consultation pour organiser la journée du service.</string>
     <string name="agenda_need_patient_notice">Ajoutez d\u2019abord un patient dans l\u2019onglet Patients pour planifier un rendez-vous.</string>

@@ -88,6 +88,9 @@ class RadiotherapyViewModel(
     private val _agendaTypeFilter = MutableStateFlow<AppointmentType?>(null)
     val agendaTypeFilter: StateFlow<AppointmentType?> = _agendaTypeFilter.asStateFlow()
 
+    private val _agendaMachineFilter = MutableStateFlow<String?>(null)
+    val agendaMachineFilter: StateFlow<String?> = _agendaMachineFilter.asStateFlow()
+
     private val _selectedPatientId = MutableStateFlow<String?>(null)
     val selectedPatientId: StateFlow<String?> = _selectedPatientId.asStateFlow()
 
@@ -176,6 +179,10 @@ class RadiotherapyViewModel(
 
     fun setAgendaTypeFilter(type: AppointmentType?) {
         _agendaTypeFilter.value = type
+    }
+
+    fun setAgendaMachineFilter(machine: String?) {
+        _agendaMachineFilter.value = machine
     }
 
     fun selectTab(tab: MainTab) {

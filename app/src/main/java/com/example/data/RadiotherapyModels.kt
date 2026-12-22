@@ -392,4 +392,90 @@ object ClinicalDateUtils {
             else -> rounded
         }
     }
+
+    private val frenchMonths = listOf(
+        "Janvier", "Février", "Mars", "Avril", "Mai", "Juin",
+        "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"
+    )
+
+    val frenchWeekdayInitials = listOf("L", "M", "M", "J", "V", "S", "D")
+    val frenchWeekdayShort = listOf("Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim")
+
+    fun parseIsoYearMonth(iso: String): Pair<Int, Int> {
+        val millis = isoToMillisUtc(iso) ?: isoToMillisUtc(todayIso()) ?: System.currentTimeMillis()
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = millis }
+        return cal.get(Calendar.YEAR) to cal.get(Calendar.MONTH)
+    }
+
+    fun shiftYearMonth(year: Int, monthZeroBased: Int, deltaMonths: Int): Pair<Int, Int> {
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, monthZeroBased)
+            set(Calendar.DAY_OF_MONTH, 1)
+            add(Calendar.MONTH, deltaMonths)
+        }
+        return cal.get(Calendar.YEAR) to cal.get(Calendar.MONTH)
+    }
+
+    fun monthYearLabel(year: Int, monthZeroBased: Int): String {
+        val monthName = frenchMonths.getOrElse(monthZeroBased.coerceIn(0, 11)) { "" }
+        return "$monthName $year"
+    }
+
+    fun buildMonthGridDays(year: Int, monthZeroBased: Int): List<CalendarDayCell> {
+        val firstOfMonth = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, monthZeroBased)
+            set(Calendar.DAY_OF_MONTH, 1)
+        }
+        // Calendar.MONDAY == 2 .. Calendar.SUNDAY == 1 -> map to 0..6 (Mon..Sun)
+        val mondayBasedOffset = (firstOfMonth.get(Calendar.DAY_OF_WEEK) + 5) % 7
+        val daysInMonth = firstOfMonth.getActualMaximum(Calendar.DAY_OF_MONTH)
+        val totalCells = ((mondayBasedOffset + daysInMonth + 6) / 7) * 7
+
+        val cursor = (firstOfMonth.clone() as Calendar).apply {
+            add(Calendar.DAY_OF_MONTH, -mondayBasedOffset)
+        }
+        return List(totalCells) {
+            val iso = millisToIsoUtc(cursor.timeInMillis)
+            val day = cursor.get(Calendar.DAY_OF_MONTH)
+            val weekdayIndex = (cursor.get(Calendar.DAY_OF_WEEK) + 5) % 7
+            val inMonth = cursor.get(Calendar.MONTH) == monthZeroBased &&
+                cursor.get(Calendar.YEAR) == year
+            cursor.add(Calendar.DAY_OF_MONTH, 1)
+            CalendarDayCell(
+                isoDate = iso,
+                dayOfMonth = day,
+                weekdayIndex = weekdayIndex,
+                inCurrentMonth = inMonth
+            )
+        }
+    }
+
+    fun buildWeekStripDays(anchorIso: String): List<CalendarDayCell> {
+        val millis = isoToMillisUtc(anchorIso) ?: isoToMillisUtc(todayIso()) ?: System.currentTimeMillis()
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = millis }
+        val mondayOffset = (cal.get(Calendar.DAY_OF_WEEK) + 5) % 7
+        cal.add(Calendar.DAY_OF_MONTH, -mondayOffset)
+        return List(7) { idx ->
+            val iso = millisToIsoUtc(cal.timeInMillis)
+            val day = cal.get(Calendar.DAY_OF_MONTH)
+            cal.add(Calendar.DAY_OF_MONTH, 1)
+            CalendarDayCell(
+                isoDate = iso,
+                dayOfMonth = day,
+                weekdayIndex = idx,
+                inCurrentMonth = true
+            )
+        }
+    }
 }
+
+data class CalendarDayCell(
+    val isoDate: String,
+    val dayOfMonth: Int,
+    val weekdayIndex: Int,
+    val inCurrentMonth: Boolean
+)

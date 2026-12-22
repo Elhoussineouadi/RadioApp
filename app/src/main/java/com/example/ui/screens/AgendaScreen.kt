@@ -17,14 +17,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
@@ -34,6 +32,8 @@ import androidx.compose.material.icons.filled.MeetingRoom
 import androidx.compose.material.icons.filled.PersonOff
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material.icons.filled.WbTwilight
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -45,15 +45,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -65,11 +65,15 @@ import com.example.data.Appointment
 import com.example.data.AppointmentStatus
 import com.example.data.AppointmentType
 import com.example.data.ClinicalDateUtils
+import com.example.data.ClinicalPresets
 import com.example.data.Patient
 import com.example.data.Treatment
 import com.example.ui.AgendaScope
 import com.example.ui.components.AppointmentStatusPill
 import com.example.ui.components.AppointmentTypeBadge
+import com.example.ui.components.CalendarDayMarker
+import com.example.ui.components.CalendarDisplayMode
+import com.example.ui.components.ClinicalCalendarCard
 import com.example.ui.components.ClinicalDatePickerDialog
 import com.example.ui.components.ClinicalHeroSurface
 import com.example.ui.components.DestructiveConfirmDialog
@@ -88,10 +92,12 @@ fun AgendaScreen(
     agendaDate: String,
     agendaScope: AgendaScope,
     typeFilter: AppointmentType?,
+    machineFilter: String?,
     onSelectDate: (String) -> Unit,
     onShiftDate: (Int) -> Unit,
     onSelectScope: (AgendaScope) -> Unit,
     onSelectTypeFilter: (AppointmentType?) -> Unit,
+    onSelectMachineFilter: (String?) -> Unit,
     onOpenPatient: (String) -> Unit,
     onAddAppointment: () -> Unit,
     onEditAppointment: (Appointment) -> Unit,
@@ -99,6 +105,7 @@ fun AgendaScreen(
     onDeleteAppointment: (Appointment) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var calendarMode by rememberSaveable { mutableStateOf(CalendarDisplayMode.MONTH) }
     var showDatePicker by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Appointment?>(null) }
 
@@ -106,8 +113,51 @@ fun AgendaScreen(
     val patientMap = remember(patients) { patients.associateBy { it.id } }
     val treatmentMap = remember(treatments) { treatments.associateBy { it.id } }
 
-    val dayAppointments = remember(appointments, agendaDate) {
-        appointments.filter { it.date == agendaDate }
+    val availableMachines = remember(appointments) {
+        (ClinicalPresets.roomsAndMachines + appointments.map { it.machineOrRoom })
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+    }
+
+    val conflictIds = remember(appointments) {
+        appointments
+            .filter { it.resolvedStatus() != AppointmentStatus.ANNULE }
+            .groupBy {
+                Triple(it.date, it.timeSlot.trim(), it.machineOrRoom.trim().lowercase())
+            }
+            .values
+            .filter { it.size > 1 }
+            .flatten()
+            .map { it.id }
+            .toSet()
+    }
+
+    val filteredForCalendar = remember(appointments, typeFilter, machineFilter) {
+        appointments.filter { appt ->
+            val matchesType = typeFilter == null || appt.resolvedType() == typeFilter
+            val matchesMachine = machineFilter == null ||
+                appt.machineOrRoom.equals(machineFilter, ignoreCase = true)
+            matchesType && matchesMachine
+        }
+    }
+
+    val dayMarkers = remember(filteredForCalendar, conflictIds) {
+        filteredForCalendar
+            .filter { it.resolvedStatus() != AppointmentStatus.ANNULE }
+            .groupBy { it.date }
+            .mapValues { (_, list) ->
+                CalendarDayMarker(
+                    activeCount = list.size,
+                    hasWaiting = list.any { it.resolvedStatus() == AppointmentStatus.ARRIVE },
+                    allCompleted = list.isNotEmpty() && list.all { it.resolvedStatus() == AppointmentStatus.TERMINE },
+                    hasConflict = list.any { it.id in conflictIds }
+                )
+            }
+    }
+
+    val dayAppointments = remember(filteredForCalendar, agendaDate) {
+        filteredForCalendar.filter { it.date == agendaDate }
     }
     val activeDayCount = remember(dayAppointments) {
         dayAppointments.count { it.resolvedStatus() != AppointmentStatus.ANNULE }
@@ -127,31 +177,31 @@ fun AgendaScreen(
         0f
     }
 
-    val conflictIds = remember(appointments) {
-        appointments
-            .filter { it.resolvedStatus() != AppointmentStatus.ANNULE }
-            .groupBy {
-                Triple(it.date, it.timeSlot.trim(), it.machineOrRoom.trim().lowercase())
-            }
-            .values
-            .filter { it.size > 1 }
-            .flatten()
-            .map { it.id }
-            .toSet()
-    }
-
-    val displayedAppointments = remember(appointments, agendaDate, agendaScope, typeFilter, todayIso) {
-        appointments
+    val displayedAppointments = remember(filteredForCalendar, agendaDate, agendaScope, todayIso) {
+        filteredForCalendar
             .filter { appt ->
-                val matchesScope = when (agendaScope) {
+                when (agendaScope) {
                     AgendaScope.DAY -> appt.date == agendaDate
                     AgendaScope.UPCOMING -> appt.date >= todayIso && appt.resolvedStatus() != AppointmentStatus.ANNULE
                     AgendaScope.ALL -> true
                 }
-                val matchesType = typeFilter == null || appt.resolvedType() == typeFilter
-                matchesScope && matchesType
             }
             .sortedWith(compareBy<Appointment> { it.date }.thenBy { it.timeSlot })
+    }
+
+    val morningAppointments = remember(displayedAppointments, agendaScope) {
+        if (agendaScope == AgendaScope.DAY) {
+            displayedAppointments.filter { it.timeSlot < "13:00" }
+        } else {
+            emptyList()
+        }
+    }
+    val afternoonAppointments = remember(displayedAppointments, agendaScope) {
+        if (agendaScope == AgendaScope.DAY) {
+            displayedAppointments.filter { it.timeSlot >= "13:00" }
+        } else {
+            emptyList()
+        }
     }
 
     if (showDatePicker) {
@@ -228,78 +278,17 @@ fun AgendaScreen(
                 }
             }
 
-            item(key = "date_navigator") {
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = MaterialTheme.shapes.medium,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        IconButton(
-                            onClick = { onShiftDate(-1) },
-                            modifier = Modifier.testTag("agenda_prev_day_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                contentDescription = stringResource(R.string.agenda_prev_day)
-                            )
-                        }
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(MaterialTheme.shapes.small)
-                                .clickable { showDatePicker = true }
-                                .padding(horizontal = 8.dp, vertical = 12.dp)
-                                .testTag("agenda_date_picker_button")
-                        ) {
-                            Spacer(modifier = Modifier.weight(1f))
-                            Icon(
-                                imageVector = Icons.Filled.CalendarToday,
-                                contentDescription = stringResource(R.string.agenda_pick_date),
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = ClinicalDateUtils.formatDayHeader(agendaDate),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
-
-                        if (agendaDate != todayIso) {
-                            TextButton(
-                                onClick = { onSelectDate(todayIso) },
-                                modifier = Modifier.testTag("agenda_today_button")
-                            ) {
-                                Text("Auj.")
-                            }
-                        }
-
-                        IconButton(
-                            onClick = { onShiftDate(1) },
-                            modifier = Modifier.testTag("agenda_next_day_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = stringResource(R.string.agenda_next_day)
-                            )
-                        }
-                    }
-                }
+            item(key = "interactive_calendar") {
+                ClinicalCalendarCard(
+                    selectedDateIso = agendaDate,
+                    todayIso = todayIso,
+                    mode = calendarMode,
+                    dayMarkers = dayMarkers,
+                    onSelectDate = onSelectDate,
+                    onShiftWeek = onShiftDate,
+                    onModeChange = { calendarMode = it },
+                    onOpenDatePicker = { showDatePicker = true }
+                )
             }
 
             item(key = "agenda_filters") {
@@ -337,6 +326,31 @@ fun AgendaScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         FilterChip(
+                            selected = machineFilter == null,
+                            onClick = { onSelectMachineFilter(null) },
+                            label = { Text(stringResource(R.string.agenda_all_machines)) },
+                            modifier = Modifier.testTag("agenda_machine_all")
+                        )
+                        availableMachines.forEach { machine ->
+                            FilterChip(
+                                selected = machineFilter.equals(machine, ignoreCase = true),
+                                onClick = {
+                                    onSelectMachineFilter(
+                                        if (machineFilter.equals(machine, ignoreCase = true)) null else machine
+                                    )
+                                },
+                                label = { Text(machine) }
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
                             selected = typeFilter == null,
                             onClick = { onSelectTypeFilter(null) },
                             label = { Text("Tous types") }
@@ -351,6 +365,32 @@ fun AgendaScreen(
                             )
                         }
                     }
+                }
+            }
+
+            item(key = "selected_day_banner") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = when (agendaScope) {
+                            AgendaScope.DAY -> ClinicalDateUtils.formatDayHeader(agendaDate)
+                            AgendaScope.UPCOMING -> "Prochains rendez-vous"
+                            AgendaScope.ALL -> "Tous les rendez-vous"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${displayedAppointments.size} RDV",
+                        style = ClinicalMonoSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
                 }
             }
 
@@ -370,32 +410,135 @@ fun AgendaScreen(
                         onAction = if (patients.isNotEmpty()) onAddAppointment else null
                     )
                 }
-            } else {
-                items(
-                    items = displayedAppointments,
-                    key = { it.id }
-                ) { appointment ->
-                    val patient = patientMap[appointment.patientId]
-                    val linkedTreatment = appointment.treatmentId.takeIf { it.isNotBlank() }?.let {
-                        treatmentMap[it]
+            } else if (agendaScope == AgendaScope.DAY) {
+                if (morningAppointments.isNotEmpty()) {
+                    item(key = "period_morning_header") {
+                        SchedulePeriodHeader(
+                            icon = Icons.Filled.WbSunny,
+                            title = stringResource(R.string.agenda_period_morning),
+                            count = morningAppointments.size
+                        )
                     }
-                    AppointmentCard(
-                        appointment = appointment,
-                        patient = patient,
-                        linkedTreatment = linkedTreatment,
-                        hasConflict = appointment.id in conflictIds,
-                        showDateBadge = agendaScope != AgendaScope.DAY,
-                        showPatientHeader = true,
-                        onOpenPatient = { patient?.let { onOpenPatient(it.id) } },
-                        onUpdateStatus = { newStatus ->
-                            onUpdateStatus(appointment, newStatus, linkedTreatment)
-                        },
-                        onEdit = { onEditAppointment(appointment) },
-                        onDelete = { pendingDelete = appointment }
+                    appointmentCardItems(
+                        appointments = morningAppointments,
+                        patientMap = patientMap,
+                        treatmentMap = treatmentMap,
+                        conflictIds = conflictIds,
+                        showDateBadge = false,
+                        onOpenPatient = onOpenPatient,
+                        onUpdateStatus = onUpdateStatus,
+                        onEdit = onEditAppointment,
+                        onRequestDelete = { pendingDelete = it }
                     )
                 }
+
+                if (afternoonAppointments.isNotEmpty()) {
+                    item(key = "period_afternoon_header") {
+                        SchedulePeriodHeader(
+                            icon = Icons.Filled.WbTwilight,
+                            title = stringResource(R.string.agenda_period_afternoon),
+                            count = afternoonAppointments.size
+                        )
+                    }
+                    appointmentCardItems(
+                        appointments = afternoonAppointments,
+                        patientMap = patientMap,
+                        treatmentMap = treatmentMap,
+                        conflictIds = conflictIds,
+                        showDateBadge = false,
+                        onOpenPatient = onOpenPatient,
+                        onUpdateStatus = onUpdateStatus,
+                        onEdit = onEditAppointment,
+                        onRequestDelete = { pendingDelete = it }
+                    )
+                }
+            } else {
+                appointmentCardItems(
+                    appointments = displayedAppointments,
+                    patientMap = patientMap,
+                    treatmentMap = treatmentMap,
+                    conflictIds = conflictIds,
+                    showDateBadge = true,
+                    onOpenPatient = onOpenPatient,
+                    onUpdateStatus = onUpdateStatus,
+                    onEdit = onEditAppointment,
+                    onRequestDelete = { pendingDelete = it }
+                )
             }
         }
+    }
+}
+
+private fun LazyListScope.appointmentCardItems(
+    appointments: List<Appointment>,
+    patientMap: Map<String, Patient>,
+    treatmentMap: Map<String, Treatment>,
+    conflictIds: Set<String>,
+    showDateBadge: Boolean,
+    onOpenPatient: (String) -> Unit,
+    onUpdateStatus: (Appointment, AppointmentStatus, Treatment?) -> Unit,
+    onEdit: (Appointment) -> Unit,
+    onRequestDelete: (Appointment) -> Unit
+) {
+    items(
+        items = appointments,
+        key = { it.id }
+    ) { appointment ->
+        val patient = patientMap[appointment.patientId]
+        val linkedTreatment = appointment.treatmentId.takeIf { it.isNotBlank() }?.let {
+            treatmentMap[it]
+        }
+        AppointmentCard(
+            appointment = appointment,
+            patient = patient,
+            linkedTreatment = linkedTreatment,
+            hasConflict = appointment.id in conflictIds,
+            showDateBadge = showDateBadge,
+            showPatientHeader = true,
+            onOpenPatient = { patient?.let { onOpenPatient(it.id) } },
+            onUpdateStatus = { newStatus ->
+                onUpdateStatus(appointment, newStatus, linkedTreatment)
+            },
+            onEdit = { onEdit(appointment) },
+            onDelete = { onRequestDelete(appointment) }
+        )
+    }
+}
+
+@Composable
+private fun SchedulePeriodHeader(
+    icon: ImageVector,
+    title: String,
+    count: Int
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.secondary,
+            modifier = Modifier.size(16.dp)
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.SemiBold
+        )
+        HorizontalDivider(
+            color = MaterialTheme.colorScheme.outlineVariant,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = count.toString(),
+            style = ClinicalMonoSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
