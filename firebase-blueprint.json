@@ -11,23 +11,27 @@
         },
         "nom": {
           "type": "string",
-          "description": "Patient family name (Nom), 1 to 80 characters."
+          "description": "Patient family name (Nom), alphabetic letters and spaces only, 1 to 80 characters."
         },
         "prenom": {
           "type": "string",
-          "description": "Patient first name (Prénom), 1 to 80 characters."
+          "description": "Patient first name (Prénom), alphabetic letters and spaces only, 1 to 80 characters."
         },
         "origine": {
           "type": "string",
-          "description": "Patient origin, city, or region (Origine / Ville), up to 100 characters."
+          "description": "Patient origin, city, or region (Origine / Ville), alphabetic letters and spaces only, up to 100 characters."
         },
         "dossierNumber": {
           "type": "string",
-          "description": "Optional clinical file or IP identifier, up to 40 characters."
+          "description": "Optional clinical file or IP identifier (alphanumeric, -, /), up to 40 characters."
         },
         "phone": {
           "type": "string",
-          "description": "Optional patient or family contact phone number, up to 30 characters."
+          "description": "Optional primary contact phone number, 8 to 15 digits only."
+        },
+        "secondaryPhone": {
+          "type": "string",
+          "description": "Optional secondary contact phone number, 8 to 15 digits only."
         },
         "careStage": {
           "type": "string",
@@ -216,6 +220,8 @@
         "name": { "type": "string", "description": "Department or team name, 1 to 80 characters." },
         "ownerUid": { "type": "string", "description": "UID of the initial Admin creator." },
         "ownerEmail": { "type": "string", "description": "Lowercase email of the workspace owner." },
+        "machines": { "type": "array", "description": "Optional Admin-configured accelerators, scanners, or rooms (1 to 20 items)." },
+        "timeSlots": { "type": "array", "description": "Optional Admin-configured HH:mm schedule slots (1 to 40 items)." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

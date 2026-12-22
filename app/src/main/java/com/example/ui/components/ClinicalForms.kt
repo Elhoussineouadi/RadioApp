@@ -18,10 +18,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -50,6 +54,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.CareStage
 import com.example.data.ClinicalDateUtils
+import com.example.data.ClinicalInputValidators
 import com.example.data.ClinicalPresets
 import com.example.data.Patient
 import com.example.data.PatientInput
@@ -182,6 +187,7 @@ internal fun <T> PresetChipRow(
 @Composable
 fun PatientFormDialog(
     initialPatient: Patient? = null,
+    existingPatients: List<Patient> = emptyList(),
     isSaving: Boolean,
     onDismiss: () -> Unit,
     onSave: (PatientInput) -> Unit
@@ -189,16 +195,60 @@ fun PatientFormDialog(
     var nom by remember(initialPatient) { mutableStateOf(initialPatient?.nom ?: "") }
     var prenom by remember(initialPatient) { mutableStateOf(initialPatient?.prenom ?: "") }
     var origine by remember(initialPatient) { mutableStateOf(initialPatient?.origine ?: "") }
-    var phone by remember(initialPatient) { mutableStateOf(initialPatient?.phone ?: "") }
+    var phone by remember(initialPatient) {
+        mutableStateOf(ClinicalInputValidators.filterDigitsOnly(initialPatient?.phone ?: ""))
+    }
+    var secondaryPhone by remember(initialPatient) {
+        mutableStateOf(ClinicalInputValidators.filterDigitsOnly(initialPatient?.secondaryPhone ?: ""))
+    }
+    var showSecondaryPhone by remember(initialPatient) {
+        mutableStateOf(!initialPatient?.secondaryPhone.isNullOrBlank())
+    }
     var careStage by remember(initialPatient) {
         mutableStateOf(initialPatient?.resolvedCareStage() ?: CareStage.EN_ATTENTE)
     }
-    var dossierNumber by remember(initialPatient) { mutableStateOf(initialPatient?.dossierNumber ?: "") }
+    var dossierNumber by remember(initialPatient) {
+        mutableStateOf(ClinicalInputValidators.filterDossierCode(initialPatient?.dossierNumber ?: ""))
+    }
     var notes by remember(initialPatient) { mutableStateOf(initialPatient?.notes ?: "") }
+    var confirmDuplicateName by remember(initialPatient) { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
 
     val nomErrMsg = stringResource(R.string.patient_error_nom_required)
     val prenomErrMsg = stringResource(R.string.patient_error_prenom_required)
+    val origineErrMsg = stringResource(R.string.patient_error_origine_alpha)
+    val phoneErrMsg = stringResource(R.string.patient_error_phone_invalid)
+    val secondaryPhoneErrMsg = stringResource(R.string.patient_error_phone_secondary_invalid)
+    val duplicatePhoneErrMsg = stringResource(R.string.patient_error_phone_duplicate)
+    val dossierErrMsg = stringResource(R.string.patient_error_dossier_invalid)
+    val dupDossierPrefix = stringResource(R.string.patient_duplicate_dossier_error)
+    val dupNamePrefix = stringResource(R.string.patient_duplicate_name_warning)
+
+    val otherPatients = remember(existingPatients, initialPatient?.id) {
+        existingPatients.filter { it.id != initialPatient?.id }
+    }
+    val cleanNomPreview = remember(nom) { ClinicalInputValidators.collapseSpaces(nom) }
+    val cleanPrenomPreview = remember(prenom) { ClinicalInputValidators.collapseSpaces(prenom) }
+    val cleanDossierPreview = remember(dossierNumber) { ClinicalInputValidators.filterDossierCode(dossierNumber) }
+
+    val duplicateDossierMatch = remember(otherPatients, cleanDossierPreview) {
+        if (cleanDossierPreview.isBlank()) null
+        else otherPatients.firstOrNull {
+            it.dossierNumber.trim().equals(cleanDossierPreview, ignoreCase = true)
+        }
+    }
+    val duplicateNameMatch = remember(otherPatients, cleanNomPreview, cleanPrenomPreview) {
+        if (cleanNomPreview.isBlank() || cleanPrenomPreview.isBlank()) null
+        else otherPatients.firstOrNull {
+            ClinicalInputValidators.collapseSpaces(it.nom).equals(cleanNomPreview, ignoreCase = true) &&
+                ClinicalInputValidators.collapseSpaces(it.prenom).equals(cleanPrenomPreview, ignoreCase = true)
+        }
+    }
+
+    val nomError = nom.isNotEmpty() && !ClinicalInputValidators.isValidPersonName(cleanNomPreview)
+    val prenomError = prenom.isNotEmpty() && !ClinicalInputValidators.isValidPersonName(cleanPrenomPreview)
+    val phoneError = phone.isNotEmpty() && !ClinicalInputValidators.isValidOptionalPhone(phone)
+    val secondaryPhoneError = secondaryPhone.isNotEmpty() && !ClinicalInputValidators.isValidOptionalPhone(secondaryPhone)
 
     ClinicalFormDialogShell(
         title = if (initialPatient == null) {
@@ -212,20 +262,41 @@ fun PatientFormDialog(
         maxWidth = 540.dp,
         onDismiss = onDismiss,
         onSaveClick = {
-            val cleanNom = nom.trim()
-            val cleanPrenom = prenom.trim()
+            val cleanNom = ClinicalInputValidators.collapseSpaces(nom)
+            val cleanPrenom = ClinicalInputValidators.collapseSpaces(prenom)
+            val cleanOrigine = ClinicalInputValidators.collapseSpaces(origine)
+            val cleanPhone = ClinicalInputValidators.filterDigitsOnly(phone)
+            val cleanSecondaryPhone = if (showSecondaryPhone) {
+                ClinicalInputValidators.filterDigitsOnly(secondaryPhone)
+            } else {
+                ""
+            }
+            val cleanDossier = ClinicalInputValidators.filterDossierCode(dossierNumber)
+            val cleanNotes = ClinicalInputValidators.stripControlChars(notes).trim()
+
             when {
-                cleanNom.isEmpty() || cleanNom.length > 80 -> validationError = nomErrMsg
-                cleanPrenom.isEmpty() || cleanPrenom.length > 80 -> validationError = prenomErrMsg
+                !ClinicalInputValidators.isValidPersonName(cleanNom) -> validationError = nomErrMsg
+                !ClinicalInputValidators.isValidPersonName(cleanPrenom) -> validationError = prenomErrMsg
+                !ClinicalInputValidators.isValidOptionalOrigin(cleanOrigine) -> validationError = origineErrMsg
+                !ClinicalInputValidators.isValidOptionalPhone(cleanPhone) -> validationError = phoneErrMsg
+                !ClinicalInputValidators.isValidOptionalPhone(cleanSecondaryPhone) -> validationError = secondaryPhoneErrMsg
+                cleanPhone.isNotEmpty() && cleanSecondaryPhone.isNotEmpty() && cleanPhone == cleanSecondaryPhone ->
+                    validationError = duplicatePhoneErrMsg
+                !ClinicalInputValidators.isValidOptionalDossier(cleanDossier) -> validationError = dossierErrMsg
+                duplicateDossierMatch != null ->
+                    validationError = "$dupDossierPrefix ${duplicateDossierMatch.fullName()} (${duplicateDossierMatch.dossierNumber})."
+                duplicateNameMatch != null && !confirmDuplicateName ->
+                    validationError = "$dupNamePrefix ${duplicateNameMatch.fullName()}. Cochez la confirmation pour continuer."
                 else -> onSave(
                     PatientInput(
                         nom = cleanNom,
                         prenom = cleanPrenom,
-                        origine = origine.trim(),
-                        dossierNumber = dossierNumber.trim(),
-                        phone = phone.trim(),
+                        origine = cleanOrigine,
+                        dossierNumber = cleanDossier,
+                        phone = cleanPhone,
+                        secondaryPhone = cleanSecondaryPhone,
                         careStage = careStage,
-                        notes = notes.trim()
+                        notes = cleanNotes
                     )
                 )
             }
@@ -233,10 +304,18 @@ fun PatientFormDialog(
     ) {
         OutlinedTextField(
             value = nom,
-            onValueChange = { if (it.length <= 80) nom = it; validationError = null },
+            onValueChange = {
+                nom = ClinicalInputValidators.filterAlphaSpace(it, ClinicalInputValidators.MAX_NAME_LENGTH)
+                validationError = null
+            },
             label = { Text(stringResource(R.string.patient_field_nom)) },
+            supportingText = { Text(stringResource(R.string.patient_hint_alpha_only)) },
+            isError = nomError,
             singleLine = true,
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.Characters,
+                keyboardType = KeyboardType.Text
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("patient_nom_input")
@@ -244,26 +323,152 @@ fun PatientFormDialog(
 
         OutlinedTextField(
             value = prenom,
-            onValueChange = { if (it.length <= 80) prenom = it; validationError = null },
+            onValueChange = {
+                prenom = ClinicalInputValidators.filterAlphaSpace(it, ClinicalInputValidators.MAX_NAME_LENGTH)
+                confirmDuplicateName = false
+                validationError = null
+            },
             label = { Text(stringResource(R.string.patient_field_prenom)) },
+            supportingText = { Text(stringResource(R.string.patient_hint_alpha_only)) },
+            isError = prenomError,
             singleLine = true,
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.Words,
+                keyboardType = KeyboardType.Text
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("patient_prenom_input")
         )
 
+        if (duplicateNameMatch != null) {
+            Surface(
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                shape = MaterialTheme.shapes.small,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("duplicate_name_warning_banner")
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.WarningAmber,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = buildString {
+                                append("$dupNamePrefix ${duplicateNameMatch.fullName()}")
+                                if (duplicateNameMatch.dossierNumber.isNotBlank()) {
+                                    append(" (${duplicateNameMatch.dossierNumber})")
+                                }
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                confirmDuplicateName = !confirmDuplicateName
+                                validationError = null
+                            }
+                    ) {
+                        Checkbox(
+                            checked = confirmDuplicateName,
+                            onCheckedChange = {
+                                confirmDuplicateName = it
+                                validationError = null
+                            },
+                            modifier = Modifier.testTag("confirm_duplicate_name_checkbox")
+                        )
+                        Text(
+                            text = stringResource(R.string.patient_duplicate_confirm_checkbox),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                    }
+                }
+            }
+        }
+
         OutlinedTextField(
             value = phone,
-            onValueChange = { if (it.length <= 30) phone = it },
+            onValueChange = {
+                phone = ClinicalInputValidators.filterDigitsOnly(it, ClinicalInputValidators.MAX_PHONE_DIGITS)
+                validationError = null
+            },
             label = { Text(stringResource(R.string.patient_field_phone)) },
-            placeholder = { Text("Ex. 06 12 34 56 78") },
+            placeholder = { Text("Ex. 0612345678") },
+            supportingText = { Text(stringResource(R.string.patient_hint_digits_only)) },
+            isError = phoneError,
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("patient_phone_input")
         )
+
+        if (!showSecondaryPhone) {
+            TextButton(
+                onClick = { showSecondaryPhone = true },
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("add_secondary_phone_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(stringResource(R.string.patient_add_secondary_phone))
+            }
+        } else {
+            OutlinedTextField(
+                value = secondaryPhone,
+                onValueChange = {
+                    secondaryPhone = ClinicalInputValidators.filterDigitsOnly(it, ClinicalInputValidators.MAX_PHONE_DIGITS)
+                    validationError = null
+                },
+                label = { Text(stringResource(R.string.patient_field_phone_secondary)) },
+                placeholder = { Text("Ex. 0522123456") },
+                supportingText = { Text(stringResource(R.string.patient_hint_digits_only)) },
+                isError = secondaryPhoneError,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                trailingIcon = {
+                    IconButton(
+                        onClick = {
+                            secondaryPhone = ""
+                            showSecondaryPhone = false
+                            validationError = null
+                        },
+                        modifier = Modifier.testTag("remove_secondary_phone_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteOutline,
+                            contentDescription = stringResource(R.string.patient_remove_secondary_phone),
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("patient_secondary_phone_input")
+            )
+        }
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
@@ -281,9 +486,13 @@ fun PatientFormDialog(
 
         OutlinedTextField(
             value = origine,
-            onValueChange = { if (it.length <= 100) origine = it },
+            onValueChange = {
+                origine = ClinicalInputValidators.filterAlphaSpace(it, ClinicalInputValidators.MAX_ORIGINE_LENGTH)
+                validationError = null
+            },
             label = { Text(stringResource(R.string.patient_field_origine)) },
-            placeholder = { Text("Ex. Casablanca, Rabat, Fès, Marrakech…") },
+            placeholder = { Text("Ex. Casablanca, Rabat, Fès…") },
+            supportingText = { Text(stringResource(R.string.patient_hint_alpha_only)) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
             modifier = Modifier
@@ -293,10 +502,24 @@ fun PatientFormDialog(
 
         OutlinedTextField(
             value = dossierNumber,
-            onValueChange = { if (it.length <= 40) dossierNumber = it },
+            onValueChange = {
+                dossierNumber = ClinicalInputValidators.filterDossierCode(it, ClinicalInputValidators.MAX_DOSSIER_LENGTH)
+                validationError = null
+            },
             label = { Text(stringResource(R.string.patient_field_dossier)) },
             placeholder = { Text("Ex. RT-2026-0142") },
+            isError = duplicateDossierMatch != null,
+            supportingText = {
+                Text(
+                    if (duplicateDossierMatch != null) {
+                        "$dupDossierPrefix ${duplicateDossierMatch.fullName()}"
+                    } else {
+                        stringResource(R.string.patient_hint_dossier)
+                    }
+                )
+            },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("patient_dossier_input")
@@ -304,7 +527,9 @@ fun PatientFormDialog(
 
         OutlinedTextField(
             value = notes,
-            onValueChange = { if (it.length <= 500) notes = it },
+            onValueChange = {
+                notes = ClinicalInputValidators.stripControlChars(it, ClinicalInputValidators.MAX_NOTES_LENGTH)
+            },
             label = { Text(stringResource(R.string.patient_field_notes)) },
             minLines = 2,
             maxLines = 4,
@@ -403,14 +628,14 @@ fun TreatmentFormDialog(
         maxWidth = 580.dp,
         onDismiss = onDismiss,
         onSaveClick = {
-            val cleanLoc = localisation.trim()
-            val cleanTech = technique.trim()
+            val cleanLoc = ClinicalInputValidators.collapseSpaces(localisation)
+            val cleanTech = ClinicalInputValidators.collapseSpaces(technique)
             val dose = doseText.replace(",", ".").toDoubleOrNull()
             val planned = plannedText.toLongOrNull()
             val completed = completedText.toLongOrNull()
             when {
-                cleanLoc.isEmpty() || cleanLoc.length > 120 -> validationError = locErrMsg
-                cleanTech.isEmpty() || cleanTech.length > 60 -> validationError = techErrMsg
+                !ClinicalInputValidators.isValidLocalisation(cleanLoc) -> validationError = locErrMsg
+                !ClinicalInputValidators.isValidTechnique(cleanTech) -> validationError = techErrMsg
                 dose == null || dose <= 0.0 || dose > 200.0 -> validationError = doseErrMsg
                 planned == null || planned !in 1L..100L -> validationError = plannedErrMsg
                 completed == null || completed !in 0L..planned -> validationError = completedErrMsg
@@ -428,7 +653,7 @@ fun TreatmentFormDialog(
                             startDate = startDate,
                             endDate = endDate,
                             sessionDates = initialSessions,
-                            notes = notes.trim()
+                            notes = ClinicalInputValidators.stripControlChars(notes).trim()
                         )
                     )
                 }
@@ -437,7 +662,10 @@ fun TreatmentFormDialog(
     ) {
         OutlinedTextField(
             value = localisation,
-            onValueChange = { if (it.length <= 120) localisation = it; validationError = null },
+            onValueChange = {
+                localisation = ClinicalInputValidators.filterLocalisation(it, ClinicalInputValidators.MAX_LOCALISATION_LENGTH)
+                validationError = null
+            },
             label = { Text(stringResource(R.string.treatment_field_localisation)) },
             placeholder = { Text("Ex. Sein gauche, Prostate, Cavum…") },
             singleLine = true,
@@ -455,7 +683,10 @@ fun TreatmentFormDialog(
 
         OutlinedTextField(
             value = technique,
-            onValueChange = { if (it.length <= 60) technique = it; validationError = null },
+            onValueChange = {
+                technique = ClinicalInputValidators.filterTechnique(it, ClinicalInputValidators.MAX_TECHNIQUE_LENGTH)
+                validationError = null
+            },
             label = { Text(stringResource(R.string.treatment_field_technique)) },
             singleLine = true,
             modifier = Modifier
@@ -471,7 +702,10 @@ fun TreatmentFormDialog(
 
         OutlinedTextField(
             value = doseText,
-            onValueChange = { doseText = it; validationError = null },
+            onValueChange = {
+                doseText = ClinicalInputValidators.filterDecimalNumber(it, ClinicalInputValidators.MAX_DOSE_LENGTH)
+                validationError = null
+            },
             label = { Text(stringResource(R.string.treatment_field_dose_total)) },
             singleLine = true,
             suffix = { Text("Gy") },
@@ -599,7 +833,9 @@ fun TreatmentFormDialog(
 
         OutlinedTextField(
             value = notes,
-            onValueChange = { if (it.length <= 500) notes = it },
+            onValueChange = {
+                notes = ClinicalInputValidators.stripControlChars(it, ClinicalInputValidators.MAX_NOTES_LENGTH)
+            },
             label = { Text(stringResource(R.string.treatment_field_notes)) },
             placeholder = { Text("Ex. 6 MV, bolus 5 mm, contrôle CBCT…") },
             minLines = 2,

@@ -106,6 +106,7 @@ fun PatientsScreen(
                 entry.patient.nom.lowercase().contains(q) ||
                     entry.patient.prenom.lowercase().contains(q) ||
                     entry.patient.phone.lowercase().contains(q) ||
+                    entry.patient.secondaryPhone.lowercase().contains(q) ||
                     entry.patient.origine.lowercase().contains(q) ||
                     entry.patient.dossierNumber.lowercase().contains(q) ||
                     entry.patient.resolvedCareStage().label.lowercase().contains(q) ||

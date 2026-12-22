@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.ClinicalInputValidators
 import com.example.data.TeamRole
 import com.example.data.Workspace
 import com.example.data.WorkspaceInvite
@@ -211,7 +212,12 @@ fun TeamManagementCard(
             text = {
                 OutlinedTextField(
                     value = nameInput,
-                    onValueChange = { if (it.length <= 80) nameInput = it },
+                    onValueChange = {
+                        nameInput = ClinicalInputValidators.filterWorkspaceName(
+                            it,
+                            ClinicalInputValidators.MAX_WORKSPACE_NAME_LENGTH
+                        )
+                    },
                     label = { Text(stringResource(R.string.team_workspace_name_label)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -220,10 +226,12 @@ fun TeamManagementCard(
             confirmButton = {
                 Button(
                     onClick = {
-                        onRenameWorkspace(nameInput)
+                        onRenameWorkspace(ClinicalInputValidators.collapseSpaces(nameInput))
                         showRenameDialog = false
                     },
-                    enabled = nameInput.trim().isNotEmpty()
+                    enabled = ClinicalInputValidators.isValidWorkspaceName(
+                        ClinicalInputValidators.collapseSpaces(nameInput)
+                    )
                 ) {
                     Text(stringResource(R.string.action_save))
                 }
@@ -638,7 +646,7 @@ private fun InviteMemberDialog(
                 OutlinedTextField(
                     value = email,
                     onValueChange = {
-                        email = it
+                        email = ClinicalInputValidators.filterEmailInput(it)
                         emailError = false
                     },
                     label = { Text(stringResource(R.string.team_invite_email_label)) },

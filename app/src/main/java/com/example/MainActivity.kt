@@ -75,6 +75,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.signOutUser
 import com.example.data.Appointment
+import com.example.data.ClinicalPresets
 import com.example.data.Patient
 import com.example.data.RadiotherapyRepository
 import com.example.data.TeamRepository
@@ -267,10 +268,17 @@ private fun AuthenticatedClinicalApp(
     }
 
     val successState = uiState as? ClinicalUiState.Success
+    val configuredMachines = remember(activeWorkspace) {
+        activeWorkspace?.resolvedMachines() ?: ClinicalPresets.roomsAndMachines
+    }
+    val configuredTimeSlots = remember(activeWorkspace) {
+        activeWorkspace?.resolvedTimeSlots() ?: ClinicalPresets.timeSlots
+    }
 
     if (showPatientDialog) {
         PatientFormDialog(
             initialPatient = editingPatient,
+            existingPatients = successState?.patients.orEmpty(),
             isSaving = isSaving,
             onDismiss = {
                 showPatientDialog = false
@@ -319,6 +327,9 @@ private fun AuthenticatedClinicalApp(
         AppointmentFormDialog(
             patients = successState.patients,
             treatments = successState.treatments,
+            existingAppointments = successState.appointments,
+            configuredMachines = configuredMachines,
+            configuredTimeSlots = configuredTimeSlots,
             initialAppointment = editingAppointment,
             preselectedPatientId = appointmentPreselectedPatientId,
             initialDateIso = agendaDate,
@@ -334,6 +345,15 @@ private fun AuthenticatedClinicalApp(
                     existingAppointmentId = editingAppointment?.id,
                     input = input
                 ) { success ->
+                    if (success) {
+                        showAppointmentDialog = false
+                        editingAppointment = null
+                        appointmentPreselectedPatientId = null
+                    }
+                }
+            },
+            onSaveSeries = { inputs ->
+                viewModel.saveAppointmentSeries(inputs) { success ->
                     if (success) {
                         showAppointmentDialog = false
                         editingAppointment = null
@@ -618,6 +638,10 @@ private fun AuthenticatedClinicalApp(
                                                 canEditAppointment = currentRole.canManageAppointments,
                                                 canDeleteAppointment = currentRole.canDeleteAppointment,
                                                 canUpdateStatus = currentRole.canUpdateAppointmentStatus,
+                                                configuredMachines = configuredMachines,
+                                                workspaceName = activeWorkspace?.name.orEmpty()
+                                                    .ifBlank { "Service de Radiothérapie" },
+                                                generatedBy = userName,
                                                 modifier = Modifier.weight(1f)
                                             )
                                         }
@@ -667,6 +691,7 @@ private fun AuthenticatedClinicalApp(
                                             isSaving = isSaving,
                                             isMigrating = isMigrating,
                                             onRenameWorkspace = viewModel::renameWorkspace,
+                                            onUpdateScheduleConfig = viewModel::updateScheduleConfig,
                                             onInviteMember = viewModel::inviteTeamMember,
                                             onRevokeInvite = viewModel::revokeInvite,
                                             onAcceptInvite = viewModel::acceptInvite,

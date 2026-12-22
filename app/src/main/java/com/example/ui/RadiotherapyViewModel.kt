@@ -312,6 +312,31 @@ class RadiotherapyViewModel(
         }
     }
 
+    fun updateScheduleConfig(
+        machines: List<String>,
+        timeSlots: List<String>,
+        onComplete: (Boolean) -> Unit
+    ) {
+        if (!currentRole.value.canManageTeam) {
+            denyPermission("configurer les machines et créneaux")
+            onComplete(false)
+            return
+        }
+        val wsId = requireActiveWorkspaceId() ?: run { onComplete(false); return }
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = teamRepository.updateWorkspaceScheduleConfig(wsId, machines, timeSlots)
+            _isSaving.value = false
+            result.onSuccess {
+                _snackbarMessage.value = "Machines et créneaux horaires mis à jour."
+                onComplete(true)
+            }.onFailure { err ->
+                _snackbarMessage.value = err.message ?: "Impossible d'enregistrer la configuration."
+                onComplete(false)
+            }
+        }
+    }
+
     fun inviteTeamMember(email: String, role: TeamRole, onComplete: (Boolean) -> Unit) {
         if (!currentRole.value.canManageTeam) {
             denyPermission("inviter un membre")
@@ -664,6 +689,37 @@ class RadiotherapyViewModel(
                 onComplete(true)
             }.onFailure { err ->
                 _snackbarMessage.value = err.message ?: "Erreur lors de l'enregistrement du rendez-vous."
+                onComplete(false)
+            }
+        }
+    }
+
+    fun saveAppointmentSeries(
+        inputs: List<AppointmentInput>,
+        onComplete: (Boolean) -> Unit
+    ) {
+        if (!currentRole.value.canManageAppointments) {
+            denyPermission("planifier une série de séances")
+            onComplete(false)
+            return
+        }
+        val wsId = requireActiveWorkspaceId() ?: run { onComplete(false); return }
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.createAppointmentSeries(wsId, inputs)
+            _isSaving.value = false
+            result.onSuccess { count ->
+                val first = inputs.firstOrNull()
+                val last = inputs.lastOrNull()
+                val range = if (first != null && last != null && first.date != last.date) {
+                    " (${ClinicalDateUtils.formatShortDate(first.date)} → ${ClinicalDateUtils.formatShortDate(last.date)})"
+                } else {
+                    ""
+                }
+                _snackbarMessage.value = "$count séances planifiées$range."
+                onComplete(true)
+            }.onFailure { err ->
+                _snackbarMessage.value = err.message ?: "Erreur lors de la planification de la série."
                 onComplete(false)
             }
         }

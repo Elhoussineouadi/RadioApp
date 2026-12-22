@@ -61,6 +61,7 @@ object ClinicalReportPdfGenerator {
                 if (patient.dossierNumber.isNotBlank()) add("N° Dossier / IP" to patient.dossierNumber)
                 add("Origine / Ville" to patient.origine.ifBlank { "Non précisée" })
                 if (patient.phone.isNotBlank()) add("Téléphone" to patient.phone)
+                if (patient.secondaryPhone.isNotBlank()) add("Tél. secondaire" to patient.secondaryPhone)
                 add("Étape parcours" to patient.resolvedCareStage().label)
             }
             val notesWrapped = if (patient.notes.isNotBlank()) {

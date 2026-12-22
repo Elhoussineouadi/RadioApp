@@ -74,6 +74,7 @@ import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ExportReportSheet
 import com.example.ui.components.FractionProgressBar
 import com.example.ui.components.IncomingInvitesBanner
+import com.example.ui.components.ScheduleConfigCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TeamManagementCard
 import com.example.ui.components.TeamRoleBadge
@@ -283,6 +284,7 @@ fun ClinicalSummaryScreen(
     isSaving: Boolean,
     isMigrating: Boolean,
     onRenameWorkspace: (String) -> Unit,
+    onUpdateScheduleConfig: (List<String>, List<String>, (Boolean) -> Unit) -> Unit,
     onInviteMember: (String, TeamRole, (Boolean) -> Unit) -> Unit,
     onRevokeInvite: (String) -> Unit,
     onAcceptInvite: (WorkspaceInvite) -> Unit,
@@ -534,6 +536,15 @@ fun ClinicalSummaryScreen(
                     invites = incomingInvites,
                     isBusy = isSaving,
                     onAcceptInvite = onAcceptInvite
+                )
+            }
+
+            item(key = "schedule_config_card") {
+                ScheduleConfigCard(
+                    workspace = workspace,
+                    canEdit = currentRole.canManageTeam,
+                    isSaving = isSaving,
+                    onSaveConfig = onUpdateScheduleConfig
                 )
             }
 

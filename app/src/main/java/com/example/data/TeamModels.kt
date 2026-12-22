@@ -95,9 +95,18 @@ data class Workspace(
     val name: String = "Service de Radiothérapie",
     val ownerUid: String = "",
     val ownerEmail: String = "",
+    val machines: List<String> = emptyList(),
+    val timeSlots: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun resolvedMachines(): List<String> =
+        machines.map { it.trim() }.filter { it.isNotBlank() }.ifEmpty { ClinicalPresets.roomsAndMachines }
+
+    fun resolvedTimeSlots(): List<String> =
+        timeSlots.map { it.trim() }.filter { ClinicalDateUtils.isValidTimeSlot(it) }.sorted()
+            .ifEmpty { ClinicalPresets.timeSlots }
+}
 
 @Keep
 @IgnoreExtraProperties

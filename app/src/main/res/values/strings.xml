@@ -89,12 +89,23 @@
     <string name="patient_field_nom">Nom *</string>
     <string name="patient_field_prenom">Prénom *</string>
     <string name="patient_field_origine">Origine / Ville</string>
-    <string name="patient_field_phone">Téléphone (patient / famille)</string>
+    <string name="patient_field_phone">Téléphone principal (chiffres uniquement)</string>
+    <string name="patient_field_phone_secondary">Téléphone secondaire (optionnel)</string>
+    <string name="patient_add_secondary_phone">Ajouter un numéro secondaire</string>
+    <string name="patient_remove_secondary_phone">Supprimer le numéro secondaire</string>
+    <string name="patient_hint_alpha_only">Lettres et espaces uniquement (sans chiffres ni symboles)</string>
+    <string name="patient_hint_digits_only">Chiffres uniquement (8 à 15 chiffres)</string>
+    <string name="patient_hint_dossier">Lettres majuscules, chiffres, - ou /</string>
     <string name="patient_field_care_stage">Étape dans le service</string>
     <string name="patient_field_dossier">N° Dossier / IP (optionnel)</string>
     <string name="patient_field_notes">Remarques cliniques / accueil (optionnel)</string>
-    <string name="patient_error_nom_required">Le nom est requis (1 à 80 caractères).</string>
-    <string name="patient_error_prenom_required">Le prénom est requis (1 à 80 caractères).</string>
+    <string name="patient_error_nom_required">Le nom est requis (lettres uniquement, 1 à 80 caractères).</string>
+    <string name="patient_error_prenom_required">Le prénom est requis (lettres uniquement, 1 à 80 caractères).</string>
+    <string name="patient_error_origine_alpha">L\u2019origine doit contenir uniquement des lettres et des espaces.</string>
+    <string name="patient_error_phone_invalid">Le téléphone principal doit contenir entre 8 et 15 chiffres uniquement.</string>
+    <string name="patient_error_phone_secondary_invalid">Le téléphone secondaire doit contenir entre 8 et 15 chiffres uniquement.</string>
+    <string name="patient_error_phone_duplicate">Le numéro secondaire doit être différent du numéro principal.</string>
+    <string name="patient_error_dossier_invalid">Le N° de dossier ne peut contenir que des lettres, chiffres, - ou /.</string>
 
     <!-- Patient Detail -->
     <string name="detail_back">Retour</string>
@@ -203,6 +214,35 @@
     <string name="team_migrate_action">Importer mes anciens dossiers</string>
     <string name="team_migrating_label">Importation en cours…</string>
     <string name="team_read_only_hint">Mode lecture seule</string>
+
+    <!-- Duplicate Detection -->
+    <string name="patient_duplicate_dossier_error">Un dossier existe déjà avec ce numéro :</string>
+    <string name="patient_duplicate_name_warning">Un patient portant le même nom et prénom existe déjà :</string>
+    <string name="patient_duplicate_confirm_checkbox">Je confirme qu\u2019il s\u2019agit d\u2019un patient différent</string>
+
+    <!-- Series Scheduling -->
+    <string name="appointment_series_toggle">Planifier une série auto</string>
+    <string name="appointment_series_count_label">Nombre de séances (1 à 50)</string>
+    <string name="appointment_series_mon_fri">Lun–Ven</string>
+    <string name="appointment_series_mon_sat">Lun–Sam</string>
+    <string name="appointment_series_skip_conflicts">Sauter les créneaux en conflit</string>
+    <string name="appointment_series_error_count">Indiquez entre 1 et 50 séances.</string>
+
+    <!-- Daily Agenda Export -->
+    <string name="agenda_export_button">Exporter le planning du jour</string>
+    <string name="export_agenda_sheet_title">Feuille de route du jour</string>
+
+    <!-- Schedule Config (Admin) -->
+    <string name="config_card_title">Machines, salles &amp; créneaux</string>
+    <string name="config_card_subtitle">Personnalisez les accélérateurs, salles et horaires de l\u2019agenda</string>
+    <string name="config_edit_button">Configurer</string>
+    <string name="config_machines_label">Machines &amp; salles</string>
+    <string name="config_add_machine_hint">Nouvelle machine ou salle…</string>
+    <string name="config_slots_label">Créneaux horaires (HH:mm)</string>
+    <string name="config_add_slot_hint">Ex. 08:15</string>
+    <string name="config_reset_defaults">Valeurs par défaut</string>
+    <string name="config_error_min_machine">Conservez au moins 1 machine ou salle.</string>
+    <string name="config_error_min_slot">Conservez au moins 1 créneau horaire.</string>
 
     <!-- Common Actions -->
     <string name="action_save">Enregistrer</string>

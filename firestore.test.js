@@ -520,3 +520,187 @@ test("RBAC matrix enforced across ADMIN, DOCTOR, SECRETARY, TECHNICIAN, VIEWER, 
   // Once removed, VIEWER immediately loses read access
   await assertFails(wsRef(viewerDb).collection("patients").get());
 });
+
+test("Strict field format validation rejects symbols/digits in names and non-digits in phones", async () => {
+  await seedWorkspaceWithRoles();
+
+  const secDb = testEnv.authenticatedContext(SECRETARY_UID).firestore();
+  const docDb = testEnv.authenticatedContext(DOCTOR_UID).firestore();
+  const wsRef = (db) => db.collection("workspaces").doc(WS_ID);
+
+  // Valid accented/compound names + optional secondaryPhone (digits only)
+  await assertSucceeds(
+    wsRef(secDb)
+      .collection("patients")
+      .doc("pat_valid_2")
+      .set({
+        ...validPatientPayload(SECRETARY_UID),
+        nom: "El Amrani",
+        prenom: "Benoît Zohra",
+        origine: "Fès Meknès",
+        phone: "0661234567",
+        secondaryPhone: "0522334455",
+        dossierNumber: "RT-2026/099",
+      })
+  );
+
+  // Updating secondaryPhone alone with digits succeeds; empty string clears it
+  await assertSucceeds(
+    wsRef(secDb).collection("patients").doc("pat_valid_2").update({
+      secondaryPhone: "0677889900",
+      updatedAt: nowMinus(1000),
+    })
+  );
+  await assertSucceeds(
+    wsRef(secDb).collection("patients").doc("pat_valid_2").update({
+      secondaryPhone: "",
+      updatedAt: nowMinus(500),
+    })
+  );
+
+  // Invalid names: digits or symbols rejected
+  for (const badName of ["Benali2", "Fatima@", "Ben-Ali", "Dr. Karim", "Nom!"]) {
+    await assertFails(
+      wsRef(secDb)
+        .collection("patients")
+        .doc("pat_bad_name")
+        .set({
+          ...validPatientPayload(SECRETARY_UID),
+          nom: badName,
+        })
+    );
+    await assertFails(
+      wsRef(secDb)
+        .collection("patients")
+        .doc("pat_bad_prenom")
+        .set({
+          ...validPatientPayload(SECRETARY_UID),
+          prenom: badName,
+        })
+    );
+  }
+
+  // Invalid origine: digits or symbols rejected
+  await assertFails(
+    wsRef(secDb)
+      .collection("patients")
+      .doc("pat_bad_orig")
+      .set({
+        ...validPatientPayload(SECRETARY_UID),
+        origine: "Casablanca 20000",
+      })
+  );
+
+  // Invalid primary/secondary phone: spaces, symbols, letters, or too short rejected
+  for (const badPhone of ["06 61 23 45 67", "+212661234567", "0661abc567", "12345", "0661-234567"]) {
+    await assertFails(
+      wsRef(secDb)
+        .collection("patients")
+        .doc("pat_bad_phone")
+        .set({
+          ...validPatientPayload(SECRETARY_UID),
+          phone: badPhone,
+        })
+    );
+    await assertFails(
+      wsRef(secDb).collection("patients").doc("pat_1").update({
+        secondaryPhone: badPhone,
+        updatedAt: nowMinus(1000),
+      })
+    );
+  }
+
+  // Invalid dossierNumber with illegal symbols
+  await assertFails(
+    wsRef(secDb).collection("patients").doc("pat_1").update({
+      dossierNumber: "RT@2026#01",
+      updatedAt: nowMinus(1000),
+    })
+  );
+
+  // Treatment localisation/technique allow expected clinical chars ('/', '-') but reject illegal symbols
+  await assertSucceeds(
+    wsRef(docDb)
+      .collection("treatments")
+      .doc("tr_ok_chars")
+      .set({
+        ...validTreatmentPayload(DOCTOR_UID, "pat_1"),
+        localisation: "ORL / Cavum",
+        technique: "3D-CRT",
+      })
+  );
+  await assertFails(
+    wsRef(docDb)
+      .collection("treatments")
+      .doc("tr_bad_loc")
+      .set({
+        ...validTreatmentPayload(DOCTOR_UID, "pat_1"),
+        localisation: "Sein@gauche!",
+      })
+  );
+  await assertFails(
+    wsRef(docDb)
+      .collection("treatments")
+      .doc("tr_bad_tech")
+      .set({
+        ...validTreatmentPayload(DOCTOR_UID, "pat_1"),
+        technique: "VMAT$1",
+      })
+  );
+});
+
+test("Only Admin can configure workspace machines and timeSlots with strict validation", async () => {
+  await seedWorkspaceWithRoles();
+
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const secDb = testEnv.authenticatedContext(SECRETARY_UID).firestore();
+  const docDb = testEnv.authenticatedContext(DOCTOR_UID).firestore();
+  const wsRef = (db) => db.collection("workspaces").doc(WS_ID);
+
+  // Admin can save valid machines and timeSlots
+  await assertSucceeds(
+    wsRef(adminDb).update({
+      machines: ["Accélérateur 1 (LINAC 1)", "Accélérateur 2 (LINAC 2)", "Scanner Sim"],
+      timeSlots: ["08:00", "08:30", "09:00", "14:00"],
+      updatedAt: nowMinus(1000),
+    })
+  );
+
+  // Non-admins cannot alter workspace schedule config
+  for (const db of [secDb, docDb]) {
+    await assertFails(
+      wsRef(db).update({
+        machines: ["LINAC Hack"],
+        updatedAt: nowMinus(1000),
+      })
+    );
+    await assertFails(
+      wsRef(db).update({
+        timeSlots: ["07:00"],
+        updatedAt: nowMinus(1000),
+      })
+    );
+  }
+
+  // Invalid machine name or time slot rejected even for Admin
+  await assertFails(
+    wsRef(adminDb).update({
+      machines: ["LINAC@1!"],
+      updatedAt: nowMinus(1000),
+    })
+  );
+  await assertFails(
+    wsRef(adminDb).update({
+      timeSlots: ["25:99"],
+      updatedAt: nowMinus(1000),
+    })
+  );
+  await assertFails(
+    wsRef(adminDb).update({
+      machines: [],
+      updatedAt: nowMinus(1000),
+    })
+  );
+});
+
+

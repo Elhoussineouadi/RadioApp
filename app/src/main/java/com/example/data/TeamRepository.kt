@@ -241,12 +241,58 @@ class TeamRepository(
     }
 
     suspend fun renameWorkspace(workspaceId: String, newName: String): Result<Unit> = try {
-        val cleanName = newName.trim()
-        require(cleanName.length in 1..80) { "Nom du service invalide (1 à 80 caractères)." }
+        val cleanName = ClinicalInputValidators.collapseSpaces(newName)
+        require(ClinicalInputValidators.isValidWorkspaceName(cleanName)) {
+            "Nom du service invalide (1 à 80 caractères autorisés)."
+        }
         db.collection("workspaces").document(workspaceId)
             .update(
                 mapOf(
                     "name" to cleanName,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "workspaces/$workspaceId")
+        Result.failure(e)
+    }
+
+    suspend fun updateWorkspaceScheduleConfig(
+        workspaceId: String,
+        machines: List<String>,
+        timeSlots: List<String>
+    ): Result<Unit> = try {
+        val cleanMachines = machines
+            .map { ClinicalInputValidators.collapseSpaces(it) }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase(Locale.FRENCH) }
+        val cleanSlots = timeSlots
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sorted()
+
+        require(cleanMachines.size in 1..20) {
+            "Veuillez conserver entre 1 et 20 machines/salles."
+        }
+        require(cleanMachines.all { ClinicalInputValidators.isValidRoomName(it) }) {
+            "Nom de machine/salle invalide (lettres, chiffres et parenthèses uniquement)."
+        }
+        require(cleanSlots.size in 1..40) {
+            "Veuillez conserver entre 1 et 40 créneaux horaires."
+        }
+        require(cleanSlots.all { ClinicalDateUtils.isValidTimeSlot(it) }) {
+            "Créneau horaire invalide (format HH:mm)."
+        }
+
+        db.collection("workspaces").document(workspaceId)
+            .update(
+                mapOf(
+                    "machines" to cleanMachines,
+                    "timeSlots" to cleanSlots,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()

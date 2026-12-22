@@ -349,71 +349,105 @@ fun PatientDetailScreen(
                                 }
                             }
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (patient.phone.isNotBlank()) {
-                                    Surface(
-                                        onClick = { dialPatientPhone(context, patient.phone) },
-                                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f),
-                                        shape = MaterialTheme.shapes.small,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                            .testTag("detail_call_patient_button")
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.Center,
-                                            modifier = Modifier.padding(horizontal = 12.dp)
+                            if (patient.phone.isNotBlank() || patient.secondaryPhone.isNotBlank()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (patient.phone.isNotBlank()) {
+                                        Surface(
+                                            onClick = { dialPatientPhone(context, patient.phone) },
+                                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f),
+                                            shape = MaterialTheme.shapes.small,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("detail_call_patient_button")
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Phone,
-                                                contentDescription = stringResource(R.string.agenda_action_call),
-                                                tint = MaterialTheme.colorScheme.onPrimary,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = patient.phone,
-                                                style = ClinicalMonoSmall,
-                                                color = MaterialTheme.colorScheme.onPrimary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.Center,
+                                                modifier = Modifier.padding(horizontal = 10.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Phone,
+                                                    contentDescription = stringResource(R.string.agenda_action_call),
+                                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = patient.phone,
+                                                    style = ClinicalMonoSmall,
+                                                    color = MaterialTheme.colorScheme.onPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (patient.secondaryPhone.isNotBlank()) {
+                                        Surface(
+                                            onClick = { dialPatientPhone(context, patient.secondaryPhone) },
+                                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.12f),
+                                            shape = MaterialTheme.shapes.small,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("detail_call_secondary_phone_button")
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.Center,
+                                                modifier = Modifier.padding(horizontal = 10.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Phone,
+                                                    contentDescription = stringResource(R.string.agenda_action_call),
+                                                    tint = MaterialTheme.colorScheme.secondaryContainer,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = patient.secondaryPhone,
+                                                    style = ClinicalMonoSmall,
+                                                    color = MaterialTheme.colorScheme.onPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                     }
                                 }
-                                if (currentRole.canManageAppointments) {
-                                    Surface(
-                                        onClick = onScheduleAppointment,
-                                        color = MaterialTheme.colorScheme.secondaryContainer,
-                                        shape = MaterialTheme.shapes.small,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                            .testTag("detail_schedule_rdv_button")
+                            }
+                            if (currentRole.canManageAppointments) {
+                                Surface(
+                                    onClick = onScheduleAppointment,
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("detail_schedule_rdv_button")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                        modifier = Modifier.padding(horizontal = 12.dp)
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.Center,
-                                            modifier = Modifier.padding(horizontal = 12.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Event,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = stringResource(R.string.detail_schedule_rdv),
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                maxLines = 1
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = Icons.Filled.Event,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = stringResource(R.string.detail_schedule_rdv),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            maxLines = 1
+                                        )
                                     }
                                 }
                             }

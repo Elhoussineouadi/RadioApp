@@ -18,6 +18,16 @@ data class ServiceReportSnapshot(
     val generatedBy: String?
 )
 
+data class DailyAgendaSnapshot(
+    val dateIso: String,
+    val machineFilter: String?,
+    val workspaceName: String,
+    val patients: List<Patient>,
+    val treatments: List<Treatment>,
+    val appointments: List<Appointment>,
+    val generatedBy: String?
+)
+
 object ClinicalReportFormatter {
 
     fun nowTimestampLabel(): String {
@@ -51,6 +61,15 @@ object ClinicalReportFormatter {
     fun serviceFileBaseName(): String =
         "radiosuivi_rapport_service_${ClinicalDateUtils.todayIso()}"
 
+    fun dailyAgendaFileBaseName(dateIso: String, machineFilter: String?): String {
+        val roomPart = if (!machineFilter.isNullOrBlank()) {
+            "_${sanitizeFileSlug(machineFilter, fallback = "salle")}"
+        } else {
+            ""
+        }
+        return "radiosuivi_planning_${dateIso}$roomPart"
+    }
+
     fun formatPatientText(entry: PatientWithTreatments): String {
         val patient = entry.patient
         val treatments = entry.treatments
@@ -74,6 +93,9 @@ object ClinicalReportFormatter {
             appendLine("Origine / Ville: ${patient.origine.ifBlank { "Non précisée" }}")
             if (patient.phone.isNotBlank()) {
                 appendLine("Téléphone      : ${patient.phone}")
+            }
+            if (patient.secondaryPhone.isNotBlank()) {
+                appendLine("Tél. secondaire: ${patient.secondaryPhone}")
             }
             appendLine("Étape parcours : ${patient.resolvedCareStage().label}")
             if (patient.notes.isNotBlank()) {
@@ -270,6 +292,92 @@ object ClinicalReportFormatter {
                             "${tr.fractionsCompleted}/${tr.fractionsPlanned} fr, " +
                             "${ClinicalDateUtils.formatGy(tr.deliveredDoseGy())}/${ClinicalDateUtils.formatGy(tr.doseTotalGy)} ($state)"
                     )
+                }
+            }
+
+            appendLine()
+            appendLine("Document généré par RadioSuivi — Service de Radiothérapie.")
+        }.trimEnd()
+    }
+
+    fun formatDailyAgendaText(snapshot: DailyAgendaSnapshot): String {
+        val patientMap = snapshot.patients.associateBy { it.id }
+        val treatmentMap = snapshot.treatments.associateBy { it.id }
+        val dayAppointments = snapshot.appointments
+            .filter { appt ->
+                appt.date == snapshot.dateIso &&
+                    (snapshot.machineFilter == null ||
+                        appt.machineOrRoom.equals(snapshot.machineFilter, ignoreCase = true))
+            }
+            .sortedWith(compareBy({ it.machineOrRoom.lowercase() }, { it.timeSlot }))
+
+        val activeAppts = dayAppointments.filter { it.resolvedStatus() != AppointmentStatus.ANNULE }
+        val conflictIds = activeAppts
+            .groupBy { Pair(it.timeSlot.trim(), it.machineOrRoom.trim().lowercase()) }
+            .values
+            .filter { it.size > 1 }
+            .flatten()
+            .map { it.id }
+            .toSet()
+
+        val displayDate = ClinicalDateUtils.formatDisplayDate(snapshot.dateIso)
+        return buildString {
+            appendLine("════════════════════════════════════")
+            appendLine("RADIOSUIVI — FEUILLE DE ROUTE DU JOUR")
+            appendLine("Date : $displayDate")
+            if (!snapshot.machineFilter.isNullOrBlank()) {
+                appendLine("Filtre salle : ${snapshot.machineFilter}")
+            }
+            appendLine("Service : ${snapshot.workspaceName.ifBlank { "Service de Radiothérapie" }}")
+            appendLine("Édité le ${nowTimestampLabel()}")
+            if (!snapshot.generatedBy.isNullOrBlank()) {
+                appendLine("Responsable : ${snapshot.generatedBy}")
+            }
+            appendLine("════════════════════════════════════")
+            appendLine()
+            appendLine(
+                "Résumé : ${activeAppts.size} RDV actif(s) • " +
+                    "${activeAppts.count { it.resolvedStatus() == AppointmentStatus.ARRIVE }} en salle • " +
+                    "${activeAppts.count { it.resolvedStatus() == AppointmentStatus.TERMINE }} effectué(s)" +
+                    if (conflictIds.isNotEmpty()) " • ${conflictIds.size} conflit(s)" else ""
+            )
+
+            if (dayAppointments.isEmpty()) {
+                appendLine()
+                appendLine("Aucun rendez-vous programmé pour cette journée.")
+            } else {
+                val grouped = dayAppointments.groupBy { it.machineOrRoom.ifBlank { "Non précisée" } }
+                    .toSortedMap(String.CASE_INSENSITIVE_ORDER)
+                grouped.forEach { (machine, list) ->
+                    appendLine()
+                    appendLine("■ $machine (${list.count { it.resolvedStatus() != AppointmentStatus.ANNULE }} actif(s))")
+                    appendLine("────────────────────────────")
+                    list.forEach { appt ->
+                        val pat = patientMap[appt.patientId]
+                        val linked = appt.treatmentId.takeIf { it.isNotBlank() }?.let { treatmentMap[it] }
+                        val phones = listOfNotNull(
+                            pat?.phone?.takeIf { it.isNotBlank() },
+                            pat?.secondaryPhone?.takeIf { it.isNotBlank() }
+                        ).joinToString(" / ")
+                        val patHeader = buildString {
+                            append(pat?.fullName() ?: "Patient inconnu")
+                            if (!pat?.dossierNumber.isNullOrBlank()) append(" [${pat?.dossierNumber}]")
+                        }
+                        append("• ${appt.timeSlot} — $patHeader | ${appt.resolvedType().label}")
+                        if (linked != null) {
+                            append(" (${linked.localisation} ${linked.fractionsCompleted}/${linked.fractionsPlanned})")
+                        }
+                        appendLine(" | ${appt.resolvedStatus().label}")
+                        if (phones.isNotBlank()) {
+                            appendLine("  Tél. : $phones")
+                        }
+                        if (appt.notes.isNotBlank()) {
+                            appendLine("  Consigne : ${appt.notes}")
+                        }
+                        if (appt.id in conflictIds) {
+                            appendLine("  ⚠ CONFLIT DE CRÉNEAU SUR CETTE MACHINE")
+                        }
+                    }
                 }
             }
 

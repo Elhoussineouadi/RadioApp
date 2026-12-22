@@ -103,14 +103,43 @@ service cloud.firestore {
              get(workspacePath(workspaceId)).data.ownerUid == request.auth.uid;
     }
 
+    function isValidAlphaSpace(val) {
+      return val is string && val.matches('^[\\p{L}]+( [\\p{L}]+)*$');
+    }
+
+    function isValidOptionalAlphaSpace(val) {
+      return val is string && (val.size() == 0 || val.matches('^[\\p{L}]+( [\\p{L}]+)*$'));
+    }
+
+    function isValidOptionalPhone(val) {
+      return val is string && (val.size() == 0 || val.matches('^[0-9]{8,15}$'));
+    }
+
+    function isValidOptionalDossier(val) {
+      return val is string && (val.size() == 0 || val.matches('^[A-Za-z0-9\\-/]{1,40}$'));
+    }
+
+    function isValidLocalisation(val) {
+      return val is string && val.size() >= 1 && val.size() <= 120 && val.matches('^[\\p{L}0-9/]+( [\\p{L}0-9/]+)*$');
+    }
+
+    function isValidTechnique(val) {
+      return val is string && val.size() >= 1 && val.size() <= 60 && val.matches('^[\\p{L}0-9\\-]+( [\\p{L}0-9\\-]+)*$');
+    }
+
+    function isValidRoomName(val) {
+      return val is string && val.size() >= 1 && val.size() <= 80 && val.matches('^[\\p{L}0-9()]+( [\\p{L}0-9()]+)*$');
+    }
+
     // ─── Entity Validators ────────────────────────────────────────────────────
     function isValidPatientFields(data) {
       return data.userId is string && isValidId(data.userId) &&
-             data.nom is string && data.nom.size() >= 1 && data.nom.size() <= 80 &&
-             data.prenom is string && data.prenom.size() >= 1 && data.prenom.size() <= 80 &&
-             data.origine is string && data.origine.size() <= 100 &&
-             data.dossierNumber is string && data.dossierNumber.size() <= 40 &&
-             (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+             data.nom is string && data.nom.size() >= 1 && data.nom.size() <= 80 && isValidAlphaSpace(data.nom) &&
+             data.prenom is string && data.prenom.size() >= 1 && data.prenom.size() <= 80 && isValidAlphaSpace(data.prenom) &&
+             data.origine is string && data.origine.size() <= 100 && isValidOptionalAlphaSpace(data.origine) &&
+             data.dossierNumber is string && isValidOptionalDossier(data.dossierNumber) &&
+             (!('phone' in data) || isValidOptionalPhone(data.phone)) &&
+             (!('secondaryPhone' in data) || isValidOptionalPhone(data.secondaryPhone)) &&
              (!('careStage' in data) || (data.careStage is string && data.careStage in ['EN_ATTENTE', 'SIMULATION', 'PLANIFICATION', 'EN_TRAITEMENT', 'SUIVI'])) &&
              data.notes is string && data.notes.size() <= 500 &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -126,8 +155,8 @@ service cloud.firestore {
     function isValidTreatmentFields(data) {
       return data.userId is string && isValidId(data.userId) &&
              isValidId(data.patientId) &&
-             data.localisation is string && data.localisation.size() >= 1 && data.localisation.size() <= 120 &&
-             data.technique is string && data.technique.size() >= 1 && data.technique.size() <= 60 &&
+             isValidLocalisation(data.localisation) &&
+             isValidTechnique(data.technique) &&
              data.doseTotalGy is number && data.doseTotalGy > 0 && data.doseTotalGy <= 200 &&
              data.fractionsCompleted is int && data.fractionsCompleted >= 0 && data.fractionsCompleted <= 100 &&
              data.fractionsPlanned is int && data.fractionsPlanned >= 1 && data.fractionsPlanned <= 100 &&
@@ -154,7 +183,7 @@ service cloud.firestore {
              isValidIsoDate(data.date) &&
              isValidTimeSlot(data.timeSlot) &&
              data.type is string && data.type in ['SEANCE', 'SIMULATION', 'CONSULTATION', 'CONTROLE', 'DOSIMETRIE'] &&
-             data.machineOrRoom is string && data.machineOrRoom.size() >= 1 && data.machineOrRoom.size() <= 80 &&
+             isValidRoomName(data.machineOrRoom) &&
              data.status is string && data.status in ['PLANIFIE', 'CONFIRME', 'ARRIVE', 'TERMINE', 'ABSENT', 'ANNULE'] &&
              data.notes is string && data.notes.size() <= 500 &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -195,6 +224,22 @@ service cloud.firestore {
     }
 
     // ─── Shared Team Workspaces ────────────────────────────────────────────────
+    function isValidMachinesList(list) {
+      return list is list &&
+             list.size() >= 1 &&
+             list.size() <= 20 &&
+             isValidRoomName(list[0]) &&
+             isValidRoomName(list[list.size() - 1]);
+    }
+
+    function isValidTimeSlotsList(list) {
+      return list is list &&
+             list.size() >= 1 &&
+             list.size() <= 40 &&
+             isValidTimeSlot(list[0]) &&
+             isValidTimeSlot(list[list.size() - 1]);
+    }
+
     match /workspaces/{workspaceId} {
       allow get: if isValidId(workspaceId) && (isWorkspaceOwner(workspaceId) || isWorkspaceMember(workspaceId));
       allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
@@ -202,8 +247,10 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(workspaceId) &&
                        incoming().keys().hasAll(['name', 'ownerUid', 'ownerEmail', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['name', 'ownerUid', 'ownerEmail', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'ownerUid', 'ownerEmail', 'machines', 'timeSlots', 'createdAt', 'updatedAt']) &&
                        incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 80 &&
+                       (!('machines' in incoming()) || isValidMachinesList(incoming().machines)) &&
+                       (!('timeSlots' in incoming()) || isValidTimeSlotsList(incoming().timeSlots)) &&
                        incoming().ownerUid == request.auth.uid &&
                        incoming().ownerEmail is string && incoming().ownerEmail.size() <= 120 &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
@@ -214,8 +261,10 @@ service cloud.firestore {
                        incoming().ownerEmail == existing().ownerEmail &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 80 &&
+                       (!('machines' in incoming()) || isValidMachinesList(incoming().machines)) &&
+                       (!('timeSlots' in incoming()) || isValidTimeSlotsList(incoming().timeSlots)) &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'machines', 'timeSlots', 'updatedAt']);
 
       allow delete: if isSignedIn() &&
                        isValidId(workspaceId) &&
@@ -288,7 +337,7 @@ service cloud.firestore {
         allow create: if hasAnyRole(workspaceId, ['ADMIN', 'DOCTOR', 'SECRETARY']) &&
                          isValidId(patientId) &&
                          incoming().keys().hasAll(['userId', 'nom', 'prenom', 'origine', 'dossierNumber', 'notes', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'nom', 'prenom', 'origine', 'dossierNumber', 'phone', 'careStage', 'notes', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'nom', 'prenom', 'origine', 'dossierNumber', 'phone', 'secondaryPhone', 'careStage', 'notes', 'createdAt', 'updatedAt']) &&
                          incoming().userId == request.auth.uid &&
                          isValidPatientFields(incoming());
 
@@ -297,7 +346,7 @@ service cloud.firestore {
                          isValidPatientFields(incoming()) &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['nom', 'prenom', 'origine', 'dossierNumber', 'phone', 'careStage', 'notes', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['nom', 'prenom', 'origine', 'dossierNumber', 'phone', 'secondaryPhone', 'careStage', 'notes', 'updatedAt']);
 
         allow delete: if isWorkspaceAdmin(workspaceId) && isValidId(patientId);
       }
@@ -462,7 +511,7 @@ service cloud.firestore {
       allow create: if isOwner(userId) &&
                        isValidId(patientId) &&
                        incoming().keys().hasAll(['userId', 'nom', 'prenom', 'origine', 'dossierNumber', 'notes', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'nom', 'prenom', 'origine', 'dossierNumber', 'phone', 'careStage', 'notes', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'nom', 'prenom', 'origine', 'dossierNumber', 'phone', 'secondaryPhone', 'careStage', 'notes', 'createdAt', 'updatedAt']) &&
                        isValidPatient(incoming(), userId);
 
       allow update: if isOwner(userId) &&
@@ -470,7 +519,7 @@ service cloud.firestore {
                        isValidPatient(incoming(), userId) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['nom', 'prenom', 'origine', 'dossierNumber', 'phone', 'careStage', 'notes', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['nom', 'prenom', 'origine', 'dossierNumber', 'phone', 'secondaryPhone', 'careStage', 'notes', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(patientId);
     }

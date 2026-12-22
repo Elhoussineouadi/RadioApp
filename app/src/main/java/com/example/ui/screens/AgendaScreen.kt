@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.MeetingRoom
 import androidx.compose.material.icons.filled.PersonOff
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.filled.WbTwilight
@@ -68,6 +69,9 @@ import com.example.data.ClinicalDateUtils
 import com.example.data.ClinicalPresets
 import com.example.data.Patient
 import com.example.data.Treatment
+import com.example.export.ClinicalReportFormatter
+import com.example.export.DailyAgendaPdfGenerator
+import com.example.export.DailyAgendaSnapshot
 import com.example.ui.AgendaScope
 import com.example.ui.components.AppointmentStatusPill
 import com.example.ui.components.AppointmentTypeBadge
@@ -79,6 +83,7 @@ import com.example.ui.components.ClinicalHeroSurface
 import com.example.ui.components.DestructiveConfirmDialog
 import com.example.ui.components.DoseArcGauge
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.ExportReportSheet
 import com.example.ui.components.dialPatientPhone
 import com.example.ui.components.sharePlainText
 import com.example.ui.theme.ClinicalMonoMedium
@@ -107,18 +112,22 @@ fun AgendaScreen(
     canEditAppointment: Boolean = true,
     canDeleteAppointment: Boolean = true,
     canUpdateStatus: Boolean = true,
+    configuredMachines: List<String> = ClinicalPresets.roomsAndMachines,
+    workspaceName: String = "Service de Radiothérapie",
+    generatedBy: String? = null,
     modifier: Modifier = Modifier
 ) {
     var calendarMode by rememberSaveable { mutableStateOf(CalendarDisplayMode.MONTH) }
     var showDatePicker by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Appointment?>(null) }
+    var showDailyExportSheet by remember { mutableStateOf(false) }
 
     val todayIso = remember { ClinicalDateUtils.todayIso() }
     val patientMap = remember(patients) { patients.associateBy { it.id } }
     val treatmentMap = remember(treatments) { treatments.associateBy { it.id } }
 
-    val availableMachines = remember(appointments) {
-        (ClinicalPresets.roomsAndMachines + appointments.map { it.machineOrRoom })
+    val availableMachines = remember(configuredMachines, appointments) {
+        (configuredMachines + appointments.map { it.machineOrRoom })
             .map { it.trim() }
             .filter { it.isNotBlank() }
             .distinct()
@@ -229,6 +238,31 @@ fun AgendaScreen(
                 onDeleteAppointment(toDelete)
             },
             onDismiss = { pendingDelete = null }
+        )
+    }
+
+    if (showDailyExportSheet) {
+        val snapshot = remember(agendaDate, machineFilter, workspaceName, patients, treatments, appointments, generatedBy) {
+            DailyAgendaSnapshot(
+                dateIso = agendaDate,
+                machineFilter = machineFilter,
+                workspaceName = workspaceName,
+                patients = patients,
+                treatments = treatments,
+                appointments = appointments,
+                generatedBy = generatedBy
+            )
+        }
+        val formattedText = remember(snapshot) {
+            ClinicalReportFormatter.formatDailyAgendaText(snapshot)
+        }
+        ExportReportSheet(
+            title = stringResource(R.string.export_agenda_sheet_title),
+            subject = "Planning Radiothérapie — ${ClinicalDateUtils.formatDisplayDate(agendaDate)}",
+            fileBaseName = ClinicalReportFormatter.dailyAgendaFileBaseName(agendaDate, machineFilter),
+            formattedText = formattedText,
+            generatePdfBytes = { DailyAgendaPdfGenerator.generateDailyAgendaPdfBytes(snapshot) },
+            onDismiss = { showDailyExportSheet = false }
         )
     }
 
@@ -388,13 +422,30 @@ fun AgendaScreen(
                         },
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onBackground,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
                     )
-                    Text(
-                        text = "${displayedAppointments.size} RDV",
-                        style = ClinicalMonoSmall,
-                        color = MaterialTheme.colorScheme.secondary
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "${displayedAppointments.size} RDV",
+                            style = ClinicalMonoSmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        IconButton(
+                            onClick = { showDailyExportSheet = true },
+                            modifier = Modifier.testTag("agenda_export_daily_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PictureAsPdf,
+                                contentDescription = stringResource(R.string.agenda_export_button),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                 }
             }
 

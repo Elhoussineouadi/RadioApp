@@ -61,6 +61,7 @@ data class Patient(
     val origine: String = "",
     val dossierNumber: String = "",
     val phone: String = "",
+    val secondaryPhone: String = "",
     val careStage: String = CareStage.EN_TRAITEMENT.code,
     val notes: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -167,6 +168,7 @@ data class PatientInput(
     val origine: String,
     val dossierNumber: String,
     val phone: String,
+    val secondaryPhone: String = "",
     val careStage: CareStage,
     val notes: String
 )
@@ -225,6 +227,7 @@ data class PatientWithTreatments(
         appendLine("Patient : ${patient.fullName()}")
         if (patient.origine.isNotBlank()) appendLine("Origine : ${patient.origine}")
         if (patient.phone.isNotBlank()) appendLine("Tél : ${patient.phone}")
+        if (patient.secondaryPhone.isNotBlank()) appendLine("Tél. secondaire : ${patient.secondaryPhone}")
         if (patient.dossierNumber.isNotBlank()) appendLine("N° Dossier : ${patient.dossierNumber}")
         appendLine("Étape parcours : ${patient.resolvedCareStage().label}")
         if (patient.notes.isNotBlank()) appendLine("Notes : ${patient.notes}")
@@ -470,6 +473,37 @@ object ClinicalDateUtils {
                 inCurrentMonth = true
             )
         }
+    }
+
+    /**
+     * Generates up to [count] ISO treatment dates starting at [startIso], skipping Sundays
+     * (and Saturdays when [includeSaturday] is false). When [skipDates] is provided, dates in
+     * that set are skipped so sessions automatically land on open slots.
+     */
+    fun buildSeriesDates(
+        startIso: String,
+        count: Int,
+        includeSaturday: Boolean = false,
+        skipDates: Set<String> = emptySet()
+    ): List<String> {
+        val targetCount = count.coerceIn(1, 50)
+        val startMillis = isoToMillisUtc(startIso) ?: isoToMillisUtc(todayIso()) ?: System.currentTimeMillis()
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            timeInMillis = startMillis
+        }
+        val result = mutableListOf<String>()
+        var guardDays = 0
+        while (result.size < targetCount && guardDays < 365) {
+            val dow = cal.get(Calendar.DAY_OF_WEEK)
+            val isWorkingDay = dow != Calendar.SUNDAY && (includeSaturday || dow != Calendar.SATURDAY)
+            val iso = millisToIsoUtc(cal.timeInMillis)
+            if (isWorkingDay && iso !in skipDates) {
+                result.add(iso)
+            }
+            cal.add(Calendar.DAY_OF_MONTH, 1)
+            guardDays++
+        }
+        return result
     }
 }
 

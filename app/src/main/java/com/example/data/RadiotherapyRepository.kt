@@ -87,19 +87,35 @@ class RadiotherapyRepository(
     }
 
     private fun validateAndBuildPatientFields(input: PatientInput): Map<String, Any> {
-        val cleanNom = input.nom.trim()
-        val cleanPrenom = input.prenom.trim()
-        val cleanOrigine = input.origine.trim()
-        val cleanDossier = input.dossierNumber.trim()
+        val cleanNom = ClinicalInputValidators.collapseSpaces(input.nom)
+        val cleanPrenom = ClinicalInputValidators.collapseSpaces(input.prenom)
+        val cleanOrigine = ClinicalInputValidators.collapseSpaces(input.origine)
+        val cleanDossier = input.dossierNumber.trim().uppercase()
         val cleanPhone = input.phone.trim()
-        val cleanNotes = input.notes.trim()
+        val cleanSecondaryPhone = input.secondaryPhone.trim()
+        val cleanNotes = ClinicalInputValidators.stripControlChars(input.notes).trim()
 
-        require(cleanNom.length in 1..80) { "Nom invalide (1 à 80 caractères)." }
-        require(cleanPrenom.length in 1..80) { "Prénom invalide (1 à 80 caractères)." }
-        require(cleanOrigine.length <= 100) { "Origine trop longue (max 100 caractères)." }
-        require(cleanDossier.length <= 40) { "N° de dossier trop long (max 40 caractères)." }
-        require(cleanPhone.length <= 30) { "Téléphone trop long (max 30 caractères)." }
-        require(cleanNotes.length <= 500) { "Remarques trop longues (max 500 caractères)." }
+        require(ClinicalInputValidators.isValidPersonName(cleanNom)) {
+            "Nom invalide : lettres uniquement (1 à 80 caractères)."
+        }
+        require(ClinicalInputValidators.isValidPersonName(cleanPrenom)) {
+            "Prénom invalide : lettres uniquement (1 à 80 caractères)."
+        }
+        require(ClinicalInputValidators.isValidOptionalOrigin(cleanOrigine)) {
+            "Origine invalide : lettres uniquement (max 100 caractères)."
+        }
+        require(ClinicalInputValidators.isValidOptionalDossier(cleanDossier)) {
+            "N° de dossier invalide (lettres, chiffres, - ou / uniquement, max 40)."
+        }
+        require(ClinicalInputValidators.isValidOptionalPhone(cleanPhone)) {
+            "Téléphone invalide : 8 à 15 chiffres uniquement."
+        }
+        require(ClinicalInputValidators.isValidOptionalPhone(cleanSecondaryPhone)) {
+            "Téléphone secondaire invalide : 8 à 15 chiffres uniquement."
+        }
+        require(cleanNotes.length <= ClinicalInputValidators.MAX_NOTES_LENGTH) {
+            "Remarques trop longues (max 500 caractères)."
+        }
 
         return mapOf(
             "nom" to cleanNom,
@@ -107,25 +123,30 @@ class RadiotherapyRepository(
             "origine" to cleanOrigine,
             "dossierNumber" to cleanDossier,
             "phone" to cleanPhone,
+            "secondaryPhone" to cleanSecondaryPhone,
             "careStage" to input.careStage.code,
             "notes" to cleanNotes
         )
     }
 
     private fun validateAndBuildTreatmentFields(input: TreatmentInput): Map<String, Any> {
-        val cleanLoc = input.localisation.trim()
-        val cleanTech = input.technique.trim()
+        val cleanLoc = ClinicalInputValidators.collapseSpaces(input.localisation)
+        val cleanTech = ClinicalInputValidators.collapseSpaces(input.technique)
         val cleanStart = input.startDate.trim()
         val cleanEnd = input.endDate.trim()
-        val cleanNotes = input.notes.trim()
+        val cleanNotes = ClinicalInputValidators.stripControlChars(input.notes).trim()
         val cleanSessions = input.sessionDates
             .map { it.trim() }
             .filter { ClinicalDateUtils.isValidIsoDate(it) }
             .sorted()
             .take(100)
 
-        require(cleanLoc.length in 1..120) { "Localisation invalide (1 à 120 caractères)." }
-        require(cleanTech.length in 1..60) { "Technique invalide (1 à 60 caractères)." }
+        require(ClinicalInputValidators.isValidLocalisation(cleanLoc)) {
+            "Localisation invalide (lettres, chiffres et / uniquement)."
+        }
+        require(ClinicalInputValidators.isValidTechnique(cleanTech)) {
+            "Technique invalide (lettres, chiffres et - uniquement)."
+        }
         require(input.doseTotalGy > 0.0 && input.doseTotalGy <= 200.0) {
             "Dose totale invalide (0.1 à 200 Gy)."
         }
@@ -139,7 +160,9 @@ class RadiotherapyRepository(
         require(cleanEnd.isEmpty() || ClinicalDateUtils.isValidIsoDate(cleanEnd)) {
             "Date de fin invalide."
         }
-        require(cleanNotes.length <= 500) { "Notes trop longues (max 500 caractères)." }
+        require(cleanNotes.length <= ClinicalInputValidators.MAX_NOTES_LENGTH) {
+            "Notes trop longues (max 500 caractères)."
+        }
 
         return mapOf(
             "localisation" to cleanLoc,
@@ -157,14 +180,18 @@ class RadiotherapyRepository(
     private fun validateAndBuildAppointmentFields(input: AppointmentInput): Map<String, Any> {
         val cleanDate = input.date.trim()
         val cleanTime = input.timeSlot.trim()
-        val cleanRoom = input.machineOrRoom.trim()
+        val cleanRoom = ClinicalInputValidators.collapseSpaces(input.machineOrRoom)
         val cleanTreatmentId = input.treatmentId.trim()
-        val cleanNotes = input.notes.trim()
+        val cleanNotes = ClinicalInputValidators.stripControlChars(input.notes).trim()
 
         require(ClinicalDateUtils.isValidIsoDate(cleanDate)) { "Date du rendez-vous invalide." }
         require(ClinicalDateUtils.isValidTimeSlot(cleanTime)) { "Heure invalide (format HH:mm)." }
-        require(cleanRoom.length in 1..80) { "Salle ou accélérateur requis (1 à 80 caractères)." }
-        require(cleanNotes.length <= 500) { "Consignes trop longues (max 500 caractères)." }
+        require(ClinicalInputValidators.isValidRoomName(cleanRoom)) {
+            "Salle ou accélérateur invalide (lettres, chiffres et parenthèses uniquement)."
+        }
+        require(cleanNotes.length <= ClinicalInputValidators.MAX_NOTES_LENGTH) {
+            "Consignes trop longues (max 500 caractères)."
+        }
 
         return mapOf(
             "treatmentId" to cleanTreatmentId,
@@ -345,6 +372,31 @@ class RadiotherapyRepository(
             )
             docRef.set(payload).await()
             docRef.id
+        }
+
+    suspend fun createAppointmentSeries(
+        workspaceId: String,
+        inputs: List<AppointmentInput>
+    ): Result<Int> =
+        runWrite(OperationType.CREATE, "workspaces/$workspaceId/appointments") {
+            val uid = requireSignedInUid()
+            require(inputs.size in 1..50) { "La série doit contenir entre 1 et 50 rendez-vous." }
+            val batch = db.batch()
+            val col = appointmentsCollection(workspaceId)
+            inputs.forEach { input ->
+                require(input.patientId.isNotBlank()) { "Veuillez sélectionner un patient." }
+                val fields = validateAndBuildAppointmentFields(input)
+                val docRef = col.document()
+                val payload = fields + mapOf(
+                    "userId" to uid,
+                    "patientId" to input.patientId,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                batch.set(docRef, payload)
+            }
+            batch.commit().await()
+            inputs.size
         }
 
     suspend fun updateAppointment(
