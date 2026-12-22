@@ -6,6 +6,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -36,162 +37,172 @@ class RadiotherapyRepository(
         return uid
     }
 
-    private fun patientsCollection(uid: String) =
+    private fun patientsCollection(uid: String): CollectionReference =
         db.collection("users").document(uid).collection("patients")
 
-    private fun treatmentsCollection(uid: String) =
+    private fun treatmentsCollection(uid: String): CollectionReference =
         db.collection("users").document(uid).collection("treatments")
 
-    fun observePatients(userId: String): Flow<List<Patient>> = flow {
-        val uid = requireUserId(userId)
-        val path = "users/$uid/patients"
-        emitAll(
-            patientsCollection(uid)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        Patient::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
-                }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
-                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
-                    }
-                    throw error
-                }
-        )
-    }
-
-    fun observeTreatments(userId: String): Flow<List<Treatment>> = flow {
-        val uid = requireUserId(userId)
-        val path = "users/$uid/treatments"
-        emitAll(
-            treatmentsCollection(uid)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        Treatment::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
-                }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
-                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
-                    }
-                    throw error
-                }
-        )
-    }
-
-    suspend fun createPatient(
+    private fun <T : Any> observeUserCollection(
         userId: String,
-        nom: String,
-        prenom: String,
-        origine: String,
-        dossierNumber: String,
-        notes: String
-    ): Result<String> {
-        var docPath = "users/$userId/patients"
+        collectionName: String,
+        clazz: Class<T>,
+        timestampSelector: (T) -> Timestamp?
+    ): Flow<List<T>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/$collectionName"
+        emitAll(
+            db.collection("users").document(uid).collection(collectionName)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(clazz, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { timestampSelector(it) ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    private suspend inline fun <T> runWrite(
+        operationType: OperationType,
+        initialPath: String,
+        block: (onPathResolved: (String) -> Unit) -> T
+    ): Result<T> {
+        var resolvedPath = initialPath
         return try {
+            Result.success(block { resolvedPath = it })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, operationType, resolvedPath)
+            Result.failure(e)
+        }
+    }
+
+    private fun validateAndBuildPatientFields(input: PatientInput): Map<String, Any> {
+        val cleanNom = input.nom.trim()
+        val cleanPrenom = input.prenom.trim()
+        val cleanOrigine = input.origine.trim()
+        val cleanDossier = input.dossierNumber.trim()
+        val cleanNotes = input.notes.trim()
+
+        require(cleanNom.length in 1..80) { "Nom invalide (1 à 80 caractères)." }
+        require(cleanPrenom.length in 1..80) { "Prénom invalide (1 à 80 caractères)." }
+        require(cleanOrigine.length <= 100) { "Origine trop longue (max 100 caractères)." }
+        require(cleanDossier.length <= 40) { "N° de dossier trop long (max 40 caractères)." }
+        require(cleanNotes.length <= 500) { "Remarques trop longues (max 500 caractères)." }
+
+        return mapOf(
+            "nom" to cleanNom,
+            "prenom" to cleanPrenom,
+            "origine" to cleanOrigine,
+            "dossierNumber" to cleanDossier,
+            "notes" to cleanNotes
+        )
+    }
+
+    private fun validateAndBuildTreatmentFields(input: TreatmentInput): Map<String, Any> {
+        val cleanLoc = input.localisation.trim()
+        val cleanTech = input.technique.trim()
+        val cleanStart = input.startDate.trim()
+        val cleanEnd = input.endDate.trim()
+        val cleanNotes = input.notes.trim()
+        val cleanSessions = input.sessionDates
+            .map { it.trim() }
+            .filter { ClinicalDateUtils.isValidIsoDate(it) }
+            .sorted()
+            .take(100)
+
+        require(cleanLoc.length in 1..120) { "Localisation invalide (1 à 120 caractères)." }
+        require(cleanTech.length in 1..60) { "Technique invalide (1 à 60 caractères)." }
+        require(input.doseTotalGy > 0.0 && input.doseTotalGy <= 200.0) {
+            "Dose totale invalide (0.1 à 200 Gy)."
+        }
+        require(input.fractionsPlanned in 1L..100L) {
+            "Fractions prévues invalides (1 à 100)."
+        }
+        require(input.fractionsCompleted in 0L..input.fractionsPlanned) {
+            "Fractions effectuées invalides."
+        }
+        require(ClinicalDateUtils.isValidIsoDate(cleanStart)) { "Date de début invalide." }
+        require(cleanEnd.isEmpty() || ClinicalDateUtils.isValidIsoDate(cleanEnd)) {
+            "Date de fin invalide."
+        }
+        require(cleanNotes.length <= 500) { "Notes trop longues (max 500 caractères)." }
+
+        return mapOf(
+            "localisation" to cleanLoc,
+            "technique" to cleanTech,
+            "doseTotalGy" to input.doseTotalGy,
+            "fractionsCompleted" to input.fractionsCompleted,
+            "fractionsPlanned" to input.fractionsPlanned,
+            "startDate" to cleanStart,
+            "endDate" to cleanEnd,
+            "sessionDates" to cleanSessions,
+            "notes" to cleanNotes
+        )
+    }
+
+    fun observePatients(userId: String): Flow<List<Patient>> =
+        observeUserCollection(
+            userId = userId,
+            collectionName = "patients",
+            clazz = Patient::class.java,
+            timestampSelector = { it.updatedAt ?: it.createdAt }
+        )
+
+    fun observeTreatments(userId: String): Flow<List<Treatment>> =
+        observeUserCollection(
+            userId = userId,
+            collectionName = "treatments",
+            clazz = Treatment::class.java,
+            timestampSelector = { it.updatedAt ?: it.createdAt }
+        )
+
+    suspend fun createPatient(userId: String, input: PatientInput): Result<String> =
+        runWrite(OperationType.CREATE, "users/$userId/patients") { setPath ->
             val uid = requireUserId(userId)
-            val cleanNom = nom.trim()
-            val cleanPrenom = prenom.trim()
-            val cleanOrigine = origine.trim()
-            val cleanDossier = dossierNumber.trim()
-            val cleanNotes = notes.trim()
-
-            require(cleanNom.length in 1..80) { "Nom invalide (1 à 80 caractères)." }
-            require(cleanPrenom.length in 1..80) { "Prénom invalide (1 à 80 caractères)." }
-            require(cleanOrigine.length <= 100) { "Origine trop longue (max 100 caractères)." }
-            require(cleanDossier.length <= 40) { "N° de dossier trop long (max 40 caractères)." }
-            require(cleanNotes.length <= 500) { "Remarques trop longues (max 500 caractères)." }
-
+            val fields = validateAndBuildPatientFields(input)
             val docRef = patientsCollection(uid).document()
-            docPath = docRef.path
-            val payload = mapOf(
+            setPath(docRef.path)
+            val payload = fields + mapOf(
                 "userId" to uid,
-                "nom" to cleanNom,
-                "prenom" to cleanPrenom,
-                "origine" to cleanOrigine,
-                "dossierNumber" to cleanDossier,
-                "notes" to cleanNotes,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             docRef.set(payload).await()
-            Result.success(docRef.id)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docPath)
-            Result.failure(e)
+            docRef.id
         }
-    }
 
     suspend fun updatePatient(
         userId: String,
         patientId: String,
-        nom: String,
-        prenom: String,
-        origine: String,
-        dossierNumber: String,
-        notes: String
-    ): Result<Unit> {
-        var docPath = "users/$userId/patients/$patientId"
-        return try {
+        input: PatientInput
+    ): Result<Unit> =
+        runWrite(OperationType.UPDATE, "users/$userId/patients/$patientId") { setPath ->
             val uid = requireUserId(userId)
             require(patientId.isNotBlank()) { "Identifiant patient manquant." }
-            val cleanNom = nom.trim()
-            val cleanPrenom = prenom.trim()
-            val cleanOrigine = origine.trim()
-            val cleanDossier = dossierNumber.trim()
-            val cleanNotes = notes.trim()
-
-            require(cleanNom.length in 1..80) { "Nom invalide (1 à 80 caractères)." }
-            require(cleanPrenom.length in 1..80) { "Prénom invalide (1 à 80 caractères)." }
-            require(cleanOrigine.length <= 100) { "Origine trop longue (max 100 caractères)." }
-            require(cleanDossier.length <= 40) { "N° de dossier trop long (max 40 caractères)." }
-            require(cleanNotes.length <= 500) { "Remarques trop longues (max 500 caractères)." }
-
+            val fields = validateAndBuildPatientFields(input)
             val docRef = patientsCollection(uid).document(patientId)
-            docPath = docRef.path
-            docRef.update(
-                mapOf(
-                    "nom" to cleanNom,
-                    "prenom" to cleanPrenom,
-                    "origine" to cleanOrigine,
-                    "dossierNumber" to cleanDossier,
-                    "notes" to cleanNotes,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
-            Result.failure(e)
+            setPath(docRef.path)
+            docRef.update(fields + ("updatedAt" to FieldValue.serverTimestamp())).await()
         }
-    }
 
     suspend fun deletePatientWithTreatments(
         userId: String,
         patientId: String,
         treatmentIds: List<String>
-    ): Result<Unit> {
-        val docPath = "users/$userId/patients/$patientId"
-        return try {
+    ): Result<Unit> =
+        runWrite(OperationType.DELETE, "users/$userId/patients/$patientId") {
             val uid = requireUserId(userId)
             require(patientId.isNotBlank()) { "Identifiant patient manquant." }
             val batch = db.batch()
@@ -200,138 +211,42 @@ class RadiotherapyRepository(
             }
             batch.delete(patientsCollection(uid).document(patientId))
             batch.commit().await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, docPath)
-            Result.failure(e)
         }
-    }
 
     suspend fun createTreatment(
         userId: String,
         patientId: String,
-        localisation: String,
-        technique: String,
-        doseTotalGy: Double,
-        fractionsCompleted: Long,
-        fractionsPlanned: Long,
-        startDate: String,
-        endDate: String,
-        sessionDates: List<String>,
-        notes: String
-    ): Result<String> {
-        var docPath = "users/$userId/treatments"
-        return try {
+        input: TreatmentInput
+    ): Result<String> =
+        runWrite(OperationType.CREATE, "users/$userId/treatments") { setPath ->
             val uid = requireUserId(userId)
-            val cleanLoc = localisation.trim()
-            val cleanTech = technique.trim()
-            val cleanStart = startDate.trim()
-            val cleanEnd = endDate.trim()
-            val cleanNotes = notes.trim()
-            val cleanSessions = sessionDates
-                .map { it.trim() }
-                .filter { ClinicalDateUtils.isValidIsoDate(it) }
-                .take(100)
-
             require(patientId.isNotBlank()) { "Patient requis." }
-            require(cleanLoc.length in 1..120) { "Localisation invalide (1 à 120 caractères)." }
-            require(cleanTech.length in 1..60) { "Technique invalide (1 à 60 caractères)." }
-            require(doseTotalGy > 0.0 && doseTotalGy <= 200.0) { "Dose totale invalide (0.1 à 200 Gy)." }
-            require(fractionsPlanned in 1L..100L) { "Fractions prévues invalides (1 à 100)." }
-            require(fractionsCompleted in 0L..fractionsPlanned) { "Fractions effectuées invalides." }
-            require(ClinicalDateUtils.isValidIsoDate(cleanStart)) { "Date de début invalide." }
-            require(cleanEnd.isEmpty() || ClinicalDateUtils.isValidIsoDate(cleanEnd)) { "Date de fin invalide." }
-            require(cleanNotes.length <= 500) { "Notes trop longues (max 500 caractères)." }
-
+            val fields = validateAndBuildTreatmentFields(input)
             val docRef = treatmentsCollection(uid).document()
-            docPath = docRef.path
-            val payload = mapOf(
+            setPath(docRef.path)
+            val payload = fields + mapOf(
                 "userId" to uid,
                 "patientId" to patientId,
-                "localisation" to cleanLoc,
-                "technique" to cleanTech,
-                "doseTotalGy" to doseTotalGy,
-                "fractionsCompleted" to fractionsCompleted,
-                "fractionsPlanned" to fractionsPlanned,
-                "startDate" to cleanStart,
-                "endDate" to cleanEnd,
-                "sessionDates" to cleanSessions,
-                "notes" to cleanNotes,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             docRef.set(payload).await()
-            Result.success(docRef.id)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docPath)
-            Result.failure(e)
+            docRef.id
         }
-    }
 
     suspend fun updateTreatment(
         userId: String,
         treatmentId: String,
-        localisation: String,
-        technique: String,
-        doseTotalGy: Double,
-        fractionsCompleted: Long,
-        fractionsPlanned: Long,
-        startDate: String,
-        endDate: String,
-        sessionDates: List<String>,
-        notes: String
-    ): Result<Unit> {
-        var docPath = "users/$userId/treatments/$treatmentId"
-        return try {
+        input: TreatmentInput
+    ): Result<Unit> =
+        runWrite(OperationType.UPDATE, "users/$userId/treatments/$treatmentId") { setPath ->
             val uid = requireUserId(userId)
             require(treatmentId.isNotBlank()) { "Identifiant traitement manquant." }
-            val cleanLoc = localisation.trim()
-            val cleanTech = technique.trim()
-            val cleanStart = startDate.trim()
-            val cleanEnd = endDate.trim()
-            val cleanNotes = notes.trim()
-            val cleanSessions = sessionDates
-                .map { it.trim() }
-                .filter { ClinicalDateUtils.isValidIsoDate(it) }
-                .take(100)
-
-            require(cleanLoc.length in 1..120) { "Localisation invalide (1 à 120 caractères)." }
-            require(cleanTech.length in 1..60) { "Technique invalide (1 à 60 caractères)." }
-            require(doseTotalGy > 0.0 && doseTotalGy <= 200.0) { "Dose totale invalide (0.1 à 200 Gy)." }
-            require(fractionsPlanned in 1L..100L) { "Fractions prévues invalides (1 à 100)." }
-            require(fractionsCompleted in 0L..fractionsPlanned) { "Fractions effectuées invalides." }
-            require(ClinicalDateUtils.isValidIsoDate(cleanStart)) { "Date de début invalide." }
-            require(cleanEnd.isEmpty() || ClinicalDateUtils.isValidIsoDate(cleanEnd)) { "Date de fin invalide." }
-            require(cleanNotes.length <= 500) { "Notes trop longues (max 500 caractères)." }
-
+            val fields = validateAndBuildTreatmentFields(input)
             val docRef = treatmentsCollection(uid).document(treatmentId)
-            docPath = docRef.path
-            docRef.update(
-                mapOf(
-                    "localisation" to cleanLoc,
-                    "technique" to cleanTech,
-                    "doseTotalGy" to doseTotalGy,
-                    "fractionsCompleted" to fractionsCompleted,
-                    "fractionsPlanned" to fractionsPlanned,
-                    "startDate" to cleanStart,
-                    "endDate" to cleanEnd,
-                    "sessionDates" to cleanSessions,
-                    "notes" to cleanNotes,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
-            Result.failure(e)
+            setPath(docRef.path)
+            docRef.update(fields + ("updatedAt" to FieldValue.serverTimestamp())).await()
         }
-    }
 
     suspend fun updateTreatmentProgress(
         userId: String,
@@ -339,9 +254,8 @@ class RadiotherapyRepository(
         newFractionsCompleted: Long,
         newSessionDates: List<String>,
         newEndDate: String
-    ): Result<Unit> {
-        var docPath = "users/$userId/treatments/${treatment.id}"
-        return try {
+    ): Result<Unit> =
+        runWrite(OperationType.UPDATE, "users/$userId/treatments/${treatment.id}") { setPath ->
             val uid = requireUserId(userId)
             require(treatment.id.isNotBlank()) { "Identifiant traitement manquant." }
             val clampedFractions = newFractionsCompleted.coerceIn(0L, treatment.fractionsPlanned)
@@ -356,7 +270,7 @@ class RadiotherapyRepository(
             }
 
             val docRef = treatmentsCollection(uid).document(treatment.id)
-            docPath = docRef.path
+            setPath(docRef.path)
             docRef.update(
                 mapOf(
                     "fractionsCompleted" to clampedFractions,
@@ -365,29 +279,14 @@ class RadiotherapyRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
-            Result.failure(e)
         }
-    }
 
-    suspend fun deleteTreatment(userId: String, treatmentId: String): Result<Unit> {
-        var docPath = "users/$userId/treatments/$treatmentId"
-        return try {
+    suspend fun deleteTreatment(userId: String, treatmentId: String): Result<Unit> =
+        runWrite(OperationType.DELETE, "users/$userId/treatments/$treatmentId") { setPath ->
             val uid = requireUserId(userId)
             require(treatmentId.isNotBlank()) { "Identifiant traitement manquant." }
             val docRef = treatmentsCollection(uid).document(treatmentId)
-            docPath = docRef.path
+            setPath(docRef.path)
             docRef.delete().await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, docPath)
-            Result.failure(e)
         }
-    }
 }

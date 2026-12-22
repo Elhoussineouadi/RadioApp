@@ -42,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -52,11 +53,14 @@ import com.example.R
 import com.example.data.ClinicalDateUtils
 import com.example.data.Patient
 import com.example.data.Treatment
+import com.example.ui.components.ClinicalHeroSurface
 import com.example.ui.components.CompactKpiTile
+import com.example.ui.components.DoseArcGauge
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.FractionProgressBar
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TechniqueBadge
+import com.example.ui.components.techniqueColors
 import com.example.ui.theme.ClinicalMonoMedium
 import com.example.ui.theme.ClinicalMonoSmall
 
@@ -87,7 +91,7 @@ fun TreatmentsOverviewScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 760.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (availableTechniques.isNotEmpty()) {
@@ -196,13 +200,10 @@ fun TreatmentsOverviewScreen(
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Text(
-                                        text = buildString {
-                                            append(ClinicalDateUtils.formatDisplayDate(treatment.startDate))
-                                            if (treatment.endDate.isNotBlank()) {
-                                                append(" → ")
-                                                append(ClinicalDateUtils.formatDisplayDate(treatment.endDate))
-                                            }
-                                        },
+                                        text = ClinicalDateUtils.formatDateRange(
+                                            treatment.startDate,
+                                            treatment.endDate
+                                        ),
                                         style = ClinicalMonoSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -259,7 +260,13 @@ fun ClinicalSummaryScreen(
     val totalTreatments = treatments.size
     val completedTreatments = remember(treatments) { treatments.count { it.completedStatus() } }
     val totalFractionsDone = remember(treatments) { treatments.sumOf { it.fractionsCompleted } }
+    val totalFractionsPlanned = remember(treatments) { treatments.sumOf { it.fractionsPlanned } }
     val totalDoseDelivered = remember(treatments) { treatments.sumOf { it.deliveredDoseGy() } }
+    val completionRatio = if (totalFractionsPlanned > 0L) {
+        (totalFractionsDone.toFloat() / totalFractionsPlanned.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
 
     val techniqueCounts = remember(treatments) {
         treatments.groupingBy { it.technique.ifBlank { "Autre" } }
@@ -284,9 +291,49 @@ fun ClinicalSummaryScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 760.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 36.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            item(key = "summary_hero_console") {
+                ClinicalHeroSurface {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 18.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "DOSE CUMULÉE DÉLIVRÉE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f)
+                            )
+                            Text(
+                                text = ClinicalDateUtils.formatGy(totalDoseDelivered),
+                                style = MaterialTheme.typography.displaySmall,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Text(
+                                text = "$totalFractionsDone / $totalFractionsPlanned séances réalisées",
+                                style = ClinicalMonoSmall,
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            )
+                        }
+                        DoseArcGauge(
+                            progress = completionRatio,
+                            centerValue = "${(completionRatio * 100).toInt()}%",
+                            centerSubtitle = "global",
+                            gaugeSize = 104.dp,
+                            activeColor = MaterialTheme.colorScheme.secondaryContainer
+                        )
+                    }
+                }
+            }
+
             item(key = "summary_kpis_row_1") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -304,67 +351,12 @@ fun ClinicalSummaryScreen(
                         accentColor = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.weight(1f)
                     )
-                }
-            }
-
-            item(key = "summary_kpis_row_2") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
                     CompactKpiTile(
-                        label = "Séances délivrées",
-                        value = totalFractionsDone.toString(),
+                        label = "Terminés",
+                        value = "$completedTreatments/$totalTreatments",
                         accentColor = MaterialTheme.colorScheme.tertiary,
                         modifier = Modifier.weight(1f)
                     )
-                    CompactKpiTile(
-                        label = "Terminés / Total",
-                        value = "$completedTreatments/$totalTreatments",
-                        accentColor = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            item(key = "summary_dose_card") {
-                Surface(
-                    color = MaterialTheme.colorScheme.primary,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(
-                                text = "Dose cumulée délivrée",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f)
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = ClinicalDateUtils.formatGy(totalDoseDelivered),
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                        }
-                        Surface(
-                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f),
-                            shape = CircleShape
-                        ) {
-                            Text(
-                                text = "SUIVI ACTIF",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
                 }
             }
 
@@ -372,7 +364,8 @@ fun ClinicalSummaryScreen(
                 BreakdownCard(
                     title = stringResource(R.string.summary_techniques_title),
                     entries = techniqueCounts.map { it.key to it.value },
-                    total = totalTreatments
+                    total = totalTreatments,
+                    useTechniqueAccent = true
                 )
             }
 
@@ -380,7 +373,8 @@ fun ClinicalSummaryScreen(
                 BreakdownCard(
                     title = stringResource(R.string.summary_localisations_title),
                     entries = localisationCounts.map { it.key to it.value },
-                    total = totalTreatments
+                    total = totalTreatments,
+                    useTechniqueAccent = false
                 )
             }
 
@@ -465,7 +459,8 @@ fun ClinicalSummaryScreen(
 private fun BreakdownCard(
     title: String,
     entries: List<Pair<String, Int>>,
-    total: Int
+    total: Int,
+    useTechniqueAccent: Boolean
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -491,6 +486,11 @@ private fun BreakdownCard(
             } else {
                 entries.forEach { (label, count) ->
                     val ratio = (count.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                    val barColor: Color = if (useTechniqueAccent) {
+                        techniqueColors(label).second
+                    } else {
+                        MaterialTheme.colorScheme.secondary
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -507,7 +507,7 @@ private fun BreakdownCard(
                             Text(
                                 text = "$count (${(ratio * 100).toInt()}%)",
                                 style = ClinicalMonoSmall,
-                                color = MaterialTheme.colorScheme.secondary
+                                color = barColor
                             )
                         }
                         LinearProgressIndicator(
@@ -516,7 +516,7 @@ private fun BreakdownCard(
                                 .fillMaxWidth()
                                 .height(6.dp)
                                 .clip(CircleShape),
-                            color = MaterialTheme.colorScheme.secondary,
+                            color = barColor,
                             trackColor = MaterialTheme.colorScheme.surfaceVariant,
                             strokeCap = StrokeCap.Round
                         )

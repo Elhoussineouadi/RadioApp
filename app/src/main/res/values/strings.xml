@@ -43,7 +43,11 @@
 
     <!-- Patient Detail -->
     <string name="detail_back">Retour</string>
+    <string name="detail_share_patient">Partager la fiche clinique</string>
     <string name="detail_edit_patient">Modifier le patient</string>
+    <string name="patients_sort_recent">Récents</string>
+    <string name="patients_sort_name">A–Z</string>
+    <string name="patients_sort_active">En cours</string>
     <string name="detail_delete_patient">Supprimer le patient</string>
     <string name="detail_delete_patient_confirm_title">Supprimer ce dossier patient ?</string>
     <string name="detail_delete_patient_confirm_body">Ce patient et toutes ses localisations de radiothérapie associées seront définitivement supprimés.</string>

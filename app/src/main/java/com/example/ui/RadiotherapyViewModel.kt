@@ -5,9 +5,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ClinicalDateUtils
 import com.example.data.Patient
+import com.example.data.PatientInput
 import com.example.data.PatientWithTreatments
 import com.example.data.RadiotherapyRepository
 import com.example.data.Treatment
+import com.example.data.TreatmentInput
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +38,12 @@ enum class PatientFilter {
     COMPLETED
 }
 
+enum class PatientSort {
+    RECENT,
+    NAME_ASC,
+    ACTIVE_FIRST
+}
+
 enum class MainTab {
     PATIENTS,
     TREATMENTS,
@@ -52,6 +60,9 @@ class RadiotherapyViewModel(
 
     private val _patientFilter = MutableStateFlow(PatientFilter.ALL)
     val patientFilter: StateFlow<PatientFilter> = _patientFilter.asStateFlow()
+
+    private val _patientSort = MutableStateFlow(PatientSort.RECENT)
+    val patientSort: StateFlow<PatientSort> = _patientSort.asStateFlow()
 
     private val _techniqueFilter = MutableStateFlow<String?>(null)
     val techniqueFilter: StateFlow<String?> = _techniqueFilter.asStateFlow()
@@ -112,6 +123,12 @@ class RadiotherapyViewModel(
         _patientFilter.value = filter
     }
 
+    fun cyclePatientSort() {
+        val entries = PatientSort.entries
+        val nextIndex = (entries.indexOf(_patientSort.value) + 1) % entries.size
+        _patientSort.value = entries[nextIndex]
+    }
+
     fun setTechniqueFilter(technique: String?) {
         _techniqueFilter.value = technique
     }
@@ -134,34 +151,16 @@ class RadiotherapyViewModel(
 
     fun savePatient(
         existingPatientId: String?,
-        nom: String,
-        prenom: String,
-        origine: String,
-        dossierNumber: String,
-        notes: String,
+        input: PatientInput,
         onComplete: (String?) -> Unit
     ) {
         viewModelScope.launch {
             _isSaving.value = true
             val result = if (existingPatientId == null) {
-                repository.createPatient(
-                    userId = currentUserId,
-                    nom = nom,
-                    prenom = prenom,
-                    origine = origine,
-                    dossierNumber = dossierNumber,
-                    notes = notes
-                )
+                repository.createPatient(currentUserId, input)
             } else {
-                repository.updatePatient(
-                    userId = currentUserId,
-                    patientId = existingPatientId,
-                    nom = nom,
-                    prenom = prenom,
-                    origine = origine,
-                    dossierNumber = dossierNumber,
-                    notes = notes
-                ).map { existingPatientId }
+                repository.updatePatient(currentUserId, existingPatientId, input)
+                    .map { existingPatientId }
             }
             _isSaving.value = false
             result.onSuccess { savedId ->
@@ -181,11 +180,7 @@ class RadiotherapyViewModel(
     fun deletePatient(patientId: String, treatmentIds: List<String>, onDeleted: () -> Unit) {
         viewModelScope.launch {
             _isSaving.value = true
-            val result = repository.deletePatientWithTreatments(
-                userId = currentUserId,
-                patientId = patientId,
-                treatmentIds = treatmentIds
-            )
+            val result = repository.deletePatientWithTreatments(currentUserId, patientId, treatmentIds)
             _isSaving.value = false
             result.onSuccess {
                 _selectedPatientId.value = null
@@ -200,47 +195,15 @@ class RadiotherapyViewModel(
     fun saveTreatment(
         existingTreatmentId: String?,
         patientId: String,
-        localisation: String,
-        technique: String,
-        doseTotalGy: Double,
-        fractionsCompleted: Long,
-        fractionsPlanned: Long,
-        startDate: String,
-        endDate: String,
-        sessionDates: List<String>,
-        notes: String,
+        input: TreatmentInput,
         onComplete: (Boolean) -> Unit
     ) {
         viewModelScope.launch {
             _isSaving.value = true
             val result = if (existingTreatmentId == null) {
-                repository.createTreatment(
-                    userId = currentUserId,
-                    patientId = patientId,
-                    localisation = localisation,
-                    technique = technique,
-                    doseTotalGy = doseTotalGy,
-                    fractionsCompleted = fractionsCompleted,
-                    fractionsPlanned = fractionsPlanned,
-                    startDate = startDate,
-                    endDate = endDate,
-                    sessionDates = sessionDates,
-                    notes = notes
-                ).map { Unit }
+                repository.createTreatment(currentUserId, patientId, input).map { Unit }
             } else {
-                repository.updateTreatment(
-                    userId = currentUserId,
-                    treatmentId = existingTreatmentId,
-                    localisation = localisation,
-                    technique = technique,
-                    doseTotalGy = doseTotalGy,
-                    fractionsCompleted = fractionsCompleted,
-                    fractionsPlanned = fractionsPlanned,
-                    startDate = startDate,
-                    endDate = endDate,
-                    sessionDates = sessionDates,
-                    notes = notes
-                )
+                repository.updateTreatment(currentUserId, existingTreatmentId, input)
             }
             _isSaving.value = false
             result.onSuccess {
@@ -301,14 +264,13 @@ class RadiotherapyViewModel(
             } else {
                 treatment.sessionDates
             }
-            val result = repository.updateTreatmentProgress(
+            repository.updateTreatmentProgress(
                 userId = currentUserId,
                 treatment = treatment,
                 newFractionsCompleted = nextFractions,
                 newSessionDates = updatedDates,
                 newEndDate = treatment.endDate
-            )
-            result.onFailure { err ->
+            ).onFailure { err ->
                 _snackbarMessage.value = err.message ?: "Impossible de modifier les fractions."
             }
         }
@@ -318,19 +280,14 @@ class RadiotherapyViewModel(
         if (indexToRemove !in treatment.sessionDates.indices) return
         viewModelScope.launch {
             val updatedDates = treatment.sessionDates.filterIndexed { idx, _ -> idx != indexToRemove }
-            val nextFractions = if (treatment.fractionsCompleted > 0L) {
-                (treatment.fractionsCompleted - 1L).coerceAtLeast(0L)
-            } else {
-                0L
-            }
-            val result = repository.updateTreatmentProgress(
+            val nextFractions = (treatment.fractionsCompleted - 1L).coerceAtLeast(0L)
+            repository.updateTreatmentProgress(
                 userId = currentUserId,
                 treatment = treatment,
                 newFractionsCompleted = nextFractions,
                 newSessionDates = updatedDates,
                 newEndDate = updatedDates.lastOrNull() ?: treatment.endDate
-            )
-            result.onFailure { err ->
+            ).onFailure { err ->
                 _snackbarMessage.value = err.message ?: "Impossible de supprimer la date."
             }
         }

@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -20,13 +19,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -52,11 +53,15 @@ import com.example.R
 import com.example.data.ClinicalDateUtils
 import com.example.data.PatientWithTreatments
 import com.example.ui.PatientFilter
-import com.example.ui.components.CompactKpiTile
+import com.example.ui.PatientSort
+import com.example.ui.components.ClinicalHeroSurface
+import com.example.ui.components.DoseArcGauge
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.FractionProgressBar
+import com.example.ui.components.PatientMonogramAvatar
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TechniqueBadge
+import com.example.ui.theme.ClinicalMonoMedium
 import com.example.ui.theme.ClinicalMonoSmall
 
 @Composable
@@ -64,22 +69,29 @@ fun PatientsScreen(
     items: List<PatientWithTreatments>,
     searchQuery: String,
     activeFilter: PatientFilter,
+    activeSort: PatientSort,
     onSearchQueryChange: (String) -> Unit,
     onFilterChange: (PatientFilter) -> Unit,
+    onCycleSort: () -> Unit,
     onPatientClick: (String) -> Unit,
+    onAddPatientClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val totalPatients = items.size
     val activeTreatmentsCount = remember(items) {
         items.sumOf { p -> p.treatments.count { !it.completedStatus() } }
     }
-    val totalSessionsDone = remember(items) {
-        items.sumOf { it.totalFractionsCompleted() }
+    val totalSessionsDone = remember(items) { items.sumOf { it.totalFractionsCompleted() } }
+    val totalSessionsPlanned = remember(items) { items.sumOf { it.totalFractionsPlanned() } }
+    val globalProgress = if (totalSessionsPlanned > 0L) {
+        (totalSessionsDone.toFloat() / totalSessionsPlanned.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
     }
 
-    val filteredItems = remember(items, searchQuery, activeFilter) {
+    val filteredItems = remember(items, searchQuery, activeFilter, activeSort) {
         val q = searchQuery.trim().lowercase()
-        items.filter { entry ->
+        val filtered = items.filter { entry ->
             val matchesFilter = when (activeFilter) {
                 PatientFilter.ALL -> true
                 PatientFilter.IN_PROGRESS -> entry.hasActiveTreatment()
@@ -99,6 +111,17 @@ fun PatientsScreen(
             }
             matchesFilter && matchesSearch
         }
+        when (activeSort) {
+            PatientSort.RECENT -> filtered
+            PatientSort.NAME_ASC -> filtered.sortedBy { it.patient.fullName().lowercase() }
+            PatientSort.ACTIVE_FIRST -> filtered.sortedByDescending { it.hasActiveTreatment() }
+        }
+    }
+
+    val sortLabel = when (activeSort) {
+        PatientSort.RECENT -> stringResource(R.string.patients_sort_recent)
+        PatientSort.NAME_ASC -> stringResource(R.string.patients_sort_name)
+        PatientSort.ACTIVE_FIRST -> stringResource(R.string.patients_sort_active)
     }
 
     Box(
@@ -109,32 +132,44 @@ fun PatientsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 760.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item(key = "kpi_strip") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    CompactKpiTile(
-                        label = "Patients",
-                        value = totalPatients.toString(),
-                        accentColor = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    CompactKpiTile(
-                        label = "En cours",
-                        value = activeTreatmentsCount.toString(),
-                        accentColor = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    CompactKpiTile(
-                        label = "Séances",
-                        value = totalSessionsDone.toString(),
-                        accentColor = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.weight(1f)
-                    )
+            item(key = "clinical_hero_dashboard") {
+                ClinicalHeroSurface {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "UNITÉ DE RADIOTHÉRAPIE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.75f)
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                                verticalAlignment = Alignment.Bottom
+                            ) {
+                                HeroMetric(value = totalPatients.toString(), label = "Patients")
+                                HeroMetric(value = activeTreatmentsCount.toString(), label = "En cours")
+                                HeroMetric(value = totalSessionsDone.toString(), label = "Séances")
+                            }
+                        }
+                        DoseArcGauge(
+                            progress = globalProgress,
+                            centerValue = "${(globalProgress * 100).toInt()}%",
+                            centerSubtitle = "réalisé",
+                            gaugeSize = 86.dp,
+                            activeColor = MaterialTheme.colorScheme.secondaryContainer
+                        )
+                    }
                 }
             }
 
@@ -181,12 +216,13 @@ fun PatientsScreen(
                 )
             }
 
-            item(key = "filter_chips") {
+            item(key = "filter_and_sort_bar") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     FilterChip(
                         selected = activeFilter == PatientFilter.ALL,
@@ -206,12 +242,24 @@ fun PatientsScreen(
                         label = { Text(stringResource(R.string.patients_filter_completed)) },
                         modifier = Modifier.testTag("filter_patients_completed")
                     )
+                    AssistChip(
+                        onClick = onCycleSort,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Sort,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = { Text(sortLabel) },
+                        modifier = Modifier.testTag("sort_patients_chip")
+                    )
                 }
             }
 
             if (filteredItems.isEmpty()) {
                 item(key = "empty_patients") {
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     EmptyStateCard(
                         icon = Icons.Filled.PersonSearch,
                         title = if (items.isEmpty()) {
@@ -223,7 +271,10 @@ fun PatientsScreen(
                             stringResource(R.string.patients_empty_subtitle)
                         } else {
                             stringResource(R.string.patients_search_empty_subtitle)
-                        }
+                        },
+                        actionLabel = if (items.isEmpty()) stringResource(R.string.patients_add_fab) else null,
+                        actionIcon = if (items.isEmpty()) Icons.Filled.Add else null,
+                        onAction = if (items.isEmpty()) onAddPatientClick else null
                     )
                 }
             } else {
@@ -238,6 +289,23 @@ fun PatientsScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HeroMetric(value: String, label: String) {
+    Column {
+        Text(
+            text = value,
+            style = ClinicalMonoMedium,
+            color = MaterialTheme.colorScheme.onPrimary,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f)
+        )
     }
 }
 
@@ -269,20 +337,7 @@ private fun PatientClinicalCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer)
-                ) {
-                    Text(
-                        text = patient.initials(),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                PatientMonogramAvatar(initials = patient.initials())
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -352,7 +407,6 @@ private fun PatientClinicalCard(
             } else {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                // Localisations summary tags
                 if (entry.treatments.size > 1) {
                     Row(
                         modifier = Modifier
@@ -392,13 +446,10 @@ private fun PatientClinicalCard(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = buildString {
-                                    append(ClinicalDateUtils.formatDisplayDate(latestTreatment.startDate))
-                                    if (latestTreatment.endDate.isNotBlank()) {
-                                        append(" → ")
-                                        append(ClinicalDateUtils.formatDisplayDate(latestTreatment.endDate))
-                                    }
-                                },
+                                text = ClinicalDateUtils.formatDateRange(
+                                    latestTreatment.startDate,
+                                    latestTreatment.endDate
+                                ),
                                 style = ClinicalMonoSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

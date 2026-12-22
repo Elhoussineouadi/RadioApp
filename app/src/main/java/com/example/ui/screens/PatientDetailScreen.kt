@@ -1,8 +1,8 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,18 +20,18 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -47,7 +47,6 @@ import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -57,7 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -69,9 +68,13 @@ import com.example.data.Patient
 import com.example.data.PatientWithTreatments
 import com.example.data.Treatment
 import com.example.ui.components.ClinicalDatePickerDialog
+import com.example.ui.components.ClinicalHeroSurface
 import com.example.ui.components.CompactKpiTile
+import com.example.ui.components.DestructiveConfirmDialog
+import com.example.ui.components.DoseArcGauge
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.FractionProgressBar
+import com.example.ui.components.PatientMonogramAvatar
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TechniqueBadge
 import com.example.ui.theme.ClinicalMonoMedium
@@ -94,6 +97,7 @@ fun PatientDetailScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    val context = LocalContext.current
     var showDeletePatientConfirm by remember { mutableStateOf(false) }
     var treatmentPendingDelete by remember { mutableStateOf<Treatment?>(null) }
     var treatmentForDateLog by remember { mutableStateOf<Treatment?>(null) }
@@ -101,55 +105,27 @@ fun PatientDetailScreen(
     val patient = entry.patient
 
     if (showDeletePatientConfirm) {
-        AlertDialog(
-            onDismissRequest = { showDeletePatientConfirm = false },
-            title = { Text(stringResource(R.string.detail_delete_patient_confirm_title)) },
-            text = { Text(stringResource(R.string.detail_delete_patient_confirm_body)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDeletePatientConfirm = false
-                        onDeletePatient(patient, entry.treatments.map { it.id })
-                    }
-                ) {
-                    Text(
-                        text = stringResource(R.string.action_delete),
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
+        DestructiveConfirmDialog(
+            title = stringResource(R.string.detail_delete_patient_confirm_title),
+            body = stringResource(R.string.detail_delete_patient_confirm_body),
+            onConfirm = {
+                showDeletePatientConfirm = false
+                onDeletePatient(patient, entry.treatments.map { it.id })
             },
-            dismissButton = {
-                TextButton(onClick = { showDeletePatientConfirm = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
+            onDismiss = { showDeletePatientConfirm = false }
         )
     }
 
     val pendingTrDelete = treatmentPendingDelete
     if (pendingTrDelete != null) {
-        AlertDialog(
-            onDismissRequest = { treatmentPendingDelete = null },
-            title = { Text(stringResource(R.string.treatment_delete_confirm_title)) },
-            text = { Text(stringResource(R.string.treatment_delete_confirm_body)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        treatmentPendingDelete = null
-                        onDeleteTreatment(pendingTrDelete)
-                    }
-                ) {
-                    Text(
-                        text = stringResource(R.string.action_delete),
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
+        DestructiveConfirmDialog(
+            title = stringResource(R.string.treatment_delete_confirm_title),
+            body = stringResource(R.string.treatment_delete_confirm_body),
+            onConfirm = {
+                treatmentPendingDelete = null
+                onDeleteTreatment(pendingTrDelete)
             },
-            dismissButton = {
-                TextButton(onClick = { treatmentPendingDelete = null }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
+            onDismiss = { treatmentPendingDelete = null }
         )
     }
 
@@ -189,13 +165,32 @@ fun PatientDetailScreen(
                 },
                 actions = {
                     IconButton(
+                        onClick = {
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "Fiche radiothérapie — ${patient.fullName()}")
+                                putExtra(Intent.EXTRA_TEXT, entry.toClinicalSummaryText())
+                            }
+                            context.startActivity(
+                                Intent.createChooser(shareIntent, context.getString(R.string.detail_share_patient))
+                            )
+                        },
+                        modifier = Modifier.testTag("detail_share_patient_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Share,
+                            contentDescription = stringResource(R.string.detail_share_patient),
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                    IconButton(
                         onClick = { onEditPatient(patient) },
                         modifier = Modifier.testTag("detail_edit_patient_button")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Edit,
                             contentDescription = stringResource(R.string.detail_edit_patient),
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                     IconButton(
@@ -206,7 +201,7 @@ fun PatientDetailScreen(
                             imageVector = Icons.Filled.DeleteOutline,
                             contentDescription = stringResource(R.string.detail_delete_patient),
                             tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                 },
@@ -241,81 +236,79 @@ fun PatientDetailScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                item(key = "patient_identity_card") {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        shape = MaterialTheme.shapes.large,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                item(key = "patient_hero_card") {
+                    ClinicalHeroSurface {
                         Column(
                             modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .size(56.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(MaterialTheme.colorScheme.primary)
-                                ) {
-                                    Text(
-                                        text = patient.initials(),
-                                        style = MaterialTheme.typography.titleLarge,
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
+                                PatientMonogramAvatar(
+                                    initials = patient.initials(),
+                                    size = 54.dp,
+                                    inverted = true
+                                )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = patient.fullName(),
                                         style = MaterialTheme.typography.titleLarge,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Filled.LocationOn,
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.secondary,
-                                            modifier = Modifier.size(16.dp)
+                                            tint = MaterialTheme.colorScheme.secondaryContainer,
+                                            modifier = Modifier.size(15.dp)
                                         )
                                         Text(
                                             text = patient.origine.ifBlank {
                                                 stringResource(R.string.detail_origin_unspecified)
                                             },
                                             style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f)
                                         )
                                     }
                                     if (patient.dossierNumber.isNotBlank()) {
                                         Spacer(modifier = Modifier.height(2.dp))
                                         Text(
-                                            text = "Dossier : ${patient.dossierNumber}",
+                                            text = "IP / Dossier : ${patient.dossierNumber}",
                                             style = ClinicalMonoSmall,
-                                            color = MaterialTheme.colorScheme.primary
+                                            color = MaterialTheme.colorScheme.secondaryContainer
                                         )
                                     }
+                                }
+                                if (entry.treatments.isNotEmpty()) {
+                                    DoseArcGauge(
+                                        progress = entry.overallProgress(),
+                                        centerValue = "${(entry.overallProgress() * 100).toInt()}%",
+                                        centerSubtitle = "${entry.totalFractionsCompleted()}/${entry.totalFractionsPlanned()}",
+                                        gaugeSize = 84.dp,
+                                        activeColor = MaterialTheme.colorScheme.secondaryContainer
+                                    )
                                 }
                             }
 
                             if (patient.notes.isNotBlank()) {
                                 Surface(
-                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.12f),
                                     shape = MaterialTheme.shapes.small,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
                                         text = patient.notes,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.92f),
                                         modifier = Modifier.padding(12.dp)
                                     )
                                 }
@@ -376,7 +369,10 @@ fun PatientDetailScreen(
                         EmptyStateCard(
                             icon = Icons.Filled.MedicalServices,
                             title = stringResource(R.string.detail_no_treatments_title),
-                            subtitle = stringResource(R.string.detail_no_treatments_subtitle)
+                            subtitle = stringResource(R.string.detail_no_treatments_subtitle),
+                            actionLabel = stringResource(R.string.detail_add_treatment),
+                            actionIcon = Icons.Filled.Add,
+                            onAction = onAddTreatment
                         )
                     }
                 } else {
@@ -415,7 +411,14 @@ private fun TreatmentDetailCard(
     Card(
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isDone) {
+                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        ),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = Modifier
             .fillMaxWidth()
@@ -425,7 +428,6 @@ private fun TreatmentDetailCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Header row: Localisation + actions
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top
@@ -472,7 +474,6 @@ private fun TreatmentDetailCard(
                 }
             }
 
-            // Dosimetry strip
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 shape = MaterialTheme.shapes.small,
@@ -500,7 +501,6 @@ private fun TreatmentDetailCard(
                 }
             }
 
-            // Treatment dates row
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -512,20 +512,12 @@ private fun TreatmentDetailCard(
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
-                    text = buildString {
-                        append("Début : ")
-                        append(ClinicalDateUtils.formatDisplayDate(treatment.startDate))
-                        if (treatment.endDate.isNotBlank()) {
-                            append("  •  Fin : ")
-                            append(ClinicalDateUtils.formatDisplayDate(treatment.endDate))
-                        }
-                    },
+                    text = ClinicalDateUtils.formatDateRange(treatment.startDate, treatment.endDate),
                     style = ClinicalMonoSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            // Fractions progress
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = stringResource(R.string.treatment_fractions_label),
@@ -539,7 +531,32 @@ private fun TreatmentDetailCard(
                 )
             }
 
-            // Quick session controls (48dp+ touch targets)
+            if (isDone) {
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Protocole complet — ${ClinicalDateUtils.formatGy(treatment.doseTotalGy)} délivrés",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -602,7 +619,6 @@ private fun TreatmentDetailCard(
                 }
             }
 
-            // Recorded session dates chips
             if (treatment.sessionDates.isNotEmpty()) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

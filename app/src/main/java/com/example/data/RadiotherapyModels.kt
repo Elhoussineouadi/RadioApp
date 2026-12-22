@@ -81,15 +81,73 @@ data class Treatment(
         fractionsPlanned > 0L && fractionsCompleted >= fractionsPlanned
 }
 
+data class PatientInput(
+    val nom: String,
+    val prenom: String,
+    val origine: String,
+    val dossierNumber: String,
+    val notes: String
+)
+
+data class TreatmentInput(
+    val localisation: String,
+    val technique: String,
+    val doseTotalGy: Double,
+    val fractionsCompleted: Long,
+    val fractionsPlanned: Long,
+    val startDate: String,
+    val endDate: String,
+    val sessionDates: List<String>,
+    val notes: String
+)
+
 data class PatientWithTreatments(
     val patient: Patient,
     val treatments: List<Treatment>
 ) {
     fun totalDoseGy(): Double = treatments.sumOf { it.doseTotalGy }
+    fun deliveredDoseGy(): Double = treatments.sumOf { it.deliveredDoseGy() }
     fun totalFractionsCompleted(): Long = treatments.sumOf { it.fractionsCompleted }
     fun totalFractionsPlanned(): Long = treatments.sumOf { it.fractionsPlanned }
+    fun overallProgress(): Float {
+        val planned = totalFractionsPlanned()
+        return if (planned > 0L) (totalFractionsCompleted().toFloat() / planned.toFloat()).coerceIn(0f, 1f) else 0f
+    }
     fun hasActiveTreatment(): Boolean = treatments.any { !it.completedStatus() }
     fun allCompleted(): Boolean = treatments.isNotEmpty() && treatments.all { it.completedStatus() }
+
+    fun toClinicalSummaryText(): String = buildString {
+        appendLine("FICHE RADIOTHÉRAPIE — RadioSuivi")
+        appendLine("────────────────────────────")
+        appendLine("Patient : ${patient.fullName()}")
+        if (patient.origine.isNotBlank()) appendLine("Origine : ${patient.origine}")
+        if (patient.dossierNumber.isNotBlank()) appendLine("N° Dossier : ${patient.dossierNumber}")
+        if (patient.notes.isNotBlank()) appendLine("Notes : ${patient.notes}")
+        appendLine()
+        if (treatments.isEmpty()) {
+            appendLine("Aucune localisation enregistrée.")
+        } else {
+            appendLine("Localisations traitées (${treatments.size}) :")
+            treatments.forEachIndexed { idx, tr ->
+                appendLine()
+                appendLine("${idx + 1}. ${tr.localisation} [${tr.technique}]")
+                appendLine(
+                    "   • Dose totale : ${ClinicalDateUtils.formatGy(tr.doseTotalGy)} " +
+                        "(${ClinicalDateUtils.formatGyNumber(tr.dosePerFractionGy())} Gy/fr)"
+                )
+                appendLine(
+                    "   • Fractions : ${tr.fractionsCompleted}/${tr.fractionsPlanned} séances " +
+                        "(${ClinicalDateUtils.formatGy(tr.deliveredDoseGy())} délivrés)"
+                )
+                appendLine("   • Dates : ${ClinicalDateUtils.formatDateRange(tr.startDate, tr.endDate)}")
+                if (tr.sessionDates.isNotEmpty()) {
+                    val formatted = tr.sessionDates.joinToString(", ") { ClinicalDateUtils.formatShortDate(it) }
+                    appendLine("   • Séances enregistrées : $formatted")
+                }
+                if (tr.notes.isNotBlank()) appendLine("   • Notes : ${tr.notes}")
+            }
+        }
+    }.trimEnd()
 }
 
 object ClinicalPresets {
@@ -163,14 +221,15 @@ object ClinicalDateUtils {
         return "${parts[2]}/${parts[1]}"
     }
 
-    fun formatGy(value: Double): String {
-        val rounded = String.format(Locale.US, "%.2f", value)
-        return when {
-            rounded.endsWith(".00") -> "${rounded.dropLast(3)} Gy"
-            rounded.endsWith("0") -> "${rounded.dropLast(1)} Gy"
-            else -> "$rounded Gy"
+    fun formatDateRange(startIso: String, endIso: String): String = buildString {
+        append(formatDisplayDate(startIso))
+        if (endIso.isNotBlank()) {
+            append(" → ")
+            append(formatDisplayDate(endIso))
         }
     }
+
+    fun formatGy(value: Double): String = "${formatGyNumber(value)} Gy"
 
     fun formatGyNumber(value: Double): String {
         val rounded = String.format(Locale.US, "%.2f", value)

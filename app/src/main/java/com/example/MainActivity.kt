@@ -4,6 +4,11 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -150,6 +155,7 @@ private fun AuthenticatedClinicalApp(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val patientFilter by viewModel.patientFilter.collectAsStateWithLifecycle()
+    val patientSort by viewModel.patientSort.collectAsStateWithLifecycle()
     val techniqueFilter by viewModel.techniqueFilter.collectAsStateWithLifecycle()
     val selectedPatientId by viewModel.selectedPatientId.collectAsStateWithLifecycle()
     val activeTab by viewModel.activeTab.collectAsStateWithLifecycle()
@@ -172,7 +178,11 @@ private fun AuthenticatedClinicalApp(
     var treatmentDialogPatientId by remember { mutableStateOf<String?>(null) }
     var editingTreatment by remember { mutableStateOf<Treatment?>(null) }
 
-    // Patient Add/Edit Dialog
+    val openNewPatientForm = {
+        editingPatient = null
+        showPatientDialog = true
+    }
+
     if (showPatientDialog) {
         PatientFormDialog(
             initialPatient = editingPatient,
@@ -181,16 +191,9 @@ private fun AuthenticatedClinicalApp(
                 showPatientDialog = false
                 editingPatient = null
             },
-            onSave = { nom, prenom, origine, dossierNumber, notes ->
+            onSave = { input ->
                 val editId = editingPatient?.id
-                viewModel.savePatient(
-                    existingPatientId = editId,
-                    nom = nom,
-                    prenom = prenom,
-                    origine = origine,
-                    dossierNumber = dossierNumber,
-                    notes = notes
-                ) { savedId ->
+                viewModel.savePatient(existingPatientId = editId, input = input) { savedId ->
                     if (savedId != null) {
                         showPatientDialog = false
                         editingPatient = null
@@ -203,7 +206,6 @@ private fun AuthenticatedClinicalApp(
         )
     }
 
-    // Treatment Add/Edit Dialog
     val activeTrPatientId = treatmentDialogPatientId
     if (activeTrPatientId != null) {
         TreatmentFormDialog(
@@ -213,19 +215,11 @@ private fun AuthenticatedClinicalApp(
                 treatmentDialogPatientId = null
                 editingTreatment = null
             },
-            onSave = { loc, tech, dose, completed, planned, start, end, sessions, notes ->
+            onSave = { input ->
                 viewModel.saveTreatment(
                     existingTreatmentId = editingTreatment?.id,
                     patientId = activeTrPatientId,
-                    localisation = loc,
-                    technique = tech,
-                    doseTotalGy = dose,
-                    fractionsCompleted = completed,
-                    fractionsPlanned = planned,
-                    startDate = start,
-                    endDate = end,
-                    sessionDates = sessions,
-                    notes = notes
+                    input = input
                 ) { success ->
                     if (success) {
                         treatmentDialogPatientId = null
@@ -246,7 +240,7 @@ private fun AuthenticatedClinicalApp(
         Box(modifier = Modifier.fillMaxSize()) {
             PatientDetailScreen(
                 entry = selectedPatientEntry,
-                onBack = { viewModel.closePatientDetail() },
+                onBack = viewModel::closePatientDetail,
                 onEditPatient = { pat ->
                     editingPatient = pat
                     showPatientDialog = true
@@ -262,21 +256,11 @@ private fun AuthenticatedClinicalApp(
                     editingTreatment = tr
                     treatmentDialogPatientId = selectedPatientEntry.patient.id
                 },
-                onDeleteTreatment = { tr ->
-                    viewModel.deleteTreatment(tr.id)
-                },
-                onLogSessionToday = { tr ->
-                    viewModel.logSession(tr)
-                },
-                onLogSessionWithDate = { tr, dateIso ->
-                    viewModel.logSession(tr, dateIso)
-                },
-                onDecrementSession = { tr ->
-                    viewModel.decrementSession(tr)
-                },
-                onRemoveSessionDate = { tr, idx ->
-                    viewModel.removeSessionDate(tr, idx)
-                }
+                onDeleteTreatment = { tr -> viewModel.deleteTreatment(tr.id) },
+                onLogSessionToday = viewModel::logSession,
+                onLogSessionWithDate = viewModel::logSession,
+                onDecrementSession = viewModel::decrementSession,
+                onRemoveSessionDate = viewModel::removeSessionDate
             )
             SnackbarHost(
                 hostState = snackbarHostState,
@@ -345,10 +329,7 @@ private fun AuthenticatedClinicalApp(
             floatingActionButton = {
                 if (activeTab == MainTab.PATIENTS) {
                     ExtendedFloatingActionButton(
-                        onClick = {
-                            editingPatient = null
-                            showPatientDialog = true
-                        },
+                        onClick = openNewPatientForm,
                         icon = { Icon(Icons.Filled.Add, contentDescription = null) },
                         text = { Text(stringResource(R.string.patients_add_fab)) },
                         containerColor = MaterialTheme.colorScheme.primary,
@@ -426,42 +407,54 @@ private fun AuthenticatedClinicalApp(
                         }
 
                         is ClinicalUiState.Success -> {
-                            when (activeTab) {
-                                MainTab.PATIENTS -> {
-                                    PatientsScreen(
-                                        items = state.patientsWithTreatments,
-                                        searchQuery = searchQuery,
-                                        activeFilter = patientFilter,
-                                        onSearchQueryChange = viewModel::setSearchQuery,
-                                        onFilterChange = viewModel::setPatientFilter,
-                                        onPatientClick = viewModel::openPatient
-                                    )
-                                }
+                            AnimatedContent(
+                                targetState = activeTab,
+                                transitionSpec = {
+                                    fadeIn(animationSpec = tween(200)) togetherWith
+                                        fadeOut(animationSpec = tween(160))
+                                },
+                                label = "main_tab_transition"
+                            ) { tab ->
+                                when (tab) {
+                                    MainTab.PATIENTS -> {
+                                        PatientsScreen(
+                                            items = state.patientsWithTreatments,
+                                            searchQuery = searchQuery,
+                                            activeFilter = patientFilter,
+                                            activeSort = patientSort,
+                                            onSearchQueryChange = viewModel::setSearchQuery,
+                                            onFilterChange = viewModel::setPatientFilter,
+                                            onCycleSort = viewModel::cyclePatientSort,
+                                            onPatientClick = viewModel::openPatient,
+                                            onAddPatientClick = openNewPatientForm
+                                        )
+                                    }
 
-                                MainTab.TREATMENTS -> {
-                                    TreatmentsOverviewScreen(
-                                        patients = state.patients,
-                                        treatments = state.treatments,
-                                        selectedTechnique = techniqueFilter,
-                                        onSelectTechnique = viewModel::setTechniqueFilter,
-                                        onOpenPatient = viewModel::openPatient,
-                                        onLogSessionToday = { tr -> viewModel.logSession(tr) }
-                                    )
-                                }
+                                    MainTab.TREATMENTS -> {
+                                        TreatmentsOverviewScreen(
+                                            patients = state.patients,
+                                            treatments = state.treatments,
+                                            selectedTechnique = techniqueFilter,
+                                            onSelectTechnique = viewModel::setTechniqueFilter,
+                                            onOpenPatient = viewModel::openPatient,
+                                            onLogSessionToday = viewModel::logSession
+                                        )
+                                    }
 
-                                MainTab.SUMMARY -> {
-                                    ClinicalSummaryScreen(
-                                        patients = state.patients,
-                                        treatments = state.treatments,
-                                        userName = userName,
-                                        userEmail = userEmail,
-                                        onSignOut = {
-                                            signOutUser(
-                                                credentialManager = credentialManager,
-                                                scope = scope
-                                            )
-                                        }
-                                    )
+                                    MainTab.SUMMARY -> {
+                                        ClinicalSummaryScreen(
+                                            patients = state.patients,
+                                            treatments = state.treatments,
+                                            userName = userName,
+                                            userEmail = userEmail,
+                                            onSignOut = {
+                                                signOutUser(
+                                                    credentialManager = credentialManager,
+                                                    scope = scope
+                                                )
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
