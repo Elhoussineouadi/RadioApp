@@ -343,13 +343,33 @@ object ClinicalReportPdfGenerator {
 
     fun writePdfToCache(context: Context, fileBaseName: String, bytes: ByteArray): File {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val canonicalDir = dir.canonicalPath + File.separator
+        val safeBase = fileBaseName
+            .lowercase()
+            .replace(Regex("[^a-z0-9_-]"), "_")
+            .trim('_', '-')
+            .take(64)
+            .ifBlank { "radiosuivi_rapport" }
+
         // Keep cache tidy by removing older exports beyond the latest 10 files
         val existing = dir.listFiles()?.sortedByDescending { it.lastModified() }.orEmpty()
         existing.drop(9).forEach { runCatching { it.delete() } }
 
-        val target = File(dir, "$fileBaseName.pdf")
+        val target = File(dir, "$safeBase.pdf").canonicalFile
+        require(target.path.startsWith(canonicalDir)) {
+            "Chemin de fichier non autorisé."
+        }
         FileOutputStream(target).use { it.write(bytes) }
         return target
+    }
+
+    fun clearExportCache(context: Context) {
+        runCatching {
+            val dir = File(context.cacheDir, "exports")
+            if (dir.exists()) {
+                dir.listFiles()?.forEach { runCatching { it.delete() } }
+            }
+        }
     }
 
     fun sharePdfFile(context: Context, pdfFile: File, subject: String, chooserTitle: String) {

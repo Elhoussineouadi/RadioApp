@@ -434,9 +434,9 @@ fun AppointmentStatusPill(
 }
 
 fun dialPatientPhone(context: Context, rawPhone: String) {
-    val cleaned = rawPhone.trim()
-    if (cleaned.isEmpty()) return
-    val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleaned"))
+    val sanitized = rawPhone.replace(Regex("[^0-9+*#\\-]"), "").take(24)
+    if (sanitized.isEmpty()) return
+    val intent = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", sanitized, null))
     runCatching { context.startActivity(intent) }
 }
 

@@ -1,6 +1,8 @@
 package com.example
 
 import android.os.Bundle
+import android.view.View
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -44,6 +47,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -90,6 +94,8 @@ import com.example.ui.screens.ClinicalSummaryScreen
 import com.example.ui.screens.PatientDetailScreen
 import com.example.ui.screens.PatientsScreen
 import com.example.ui.screens.TreatmentsOverviewScreen
+import com.example.security.AppSecurityGuard
+import com.example.security.RuntimeSecurityStatus
 import com.example.ui.theme.RadioSuiviTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -99,17 +105,42 @@ import com.google.firebase.firestore.FirebaseFirestore
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!BuildConfig.DEBUG) {
+            window.setFlags(
+                WindowManager.LayoutParams.FLAG_SECURE,
+                WindowManager.LayoutParams.FLAG_SECURE
+            )
+        }
         enableEdgeToEdge()
+        val securityStatus = AppSecurityGuard.evaluate(applicationContext)
         setContent {
             RadioSuiviTheme {
-                RadioSuiviRoot()
+                RadioSuiviRoot(securityStatus = securityStatus)
             }
         }
+        // Defend against overlay / tapjacking attacks on clinical actions
+        window.decorView.findViewById<View>(android.R.id.content)?.filterTouchesWhenObscured = true
     }
 }
 
 @Composable
-private fun RadioSuiviRoot() {
+private fun RadioSuiviRoot(securityStatus: RuntimeSecurityStatus) {
+    if (securityStatus.isDebuggableTampered) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            EmptyStateCard(
+                icon = Icons.Filled.MedicalServices,
+                title = "Intégrité de l'application compromise",
+                subtitle = "Cette copie de RadioSuivi a été modifiée. Réinstallez la version officielle pour protéger les données patients."
+            )
+        }
+        return
+    }
+
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
 
     DisposableEffect(Unit) {
@@ -120,17 +151,34 @@ private fun RadioSuiviRoot() {
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
-    val user = currentUser
-    if (user == null) {
-        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
-    } else {
-        val uid = user.uid
-        key(uid) {
-            AuthenticatedClinicalApp(
-                currentUserId = uid,
-                userName = user.displayName,
-                userEmail = user.email
-            )
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (securityStatus.hasRiskIndicator) {
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = securityStatus.summaryMessage(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
+        }
+        val user = currentUser
+        Box(modifier = Modifier.weight(1f)) {
+            if (user == null) {
+                AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+            } else {
+                val uid = user.uid
+                key(uid) {
+                    AuthenticatedClinicalApp(
+                        currentUserId = uid,
+                        userName = user.displayName,
+                        userEmail = user.email
+                    )
+                }
+            }
         }
     }
 }
@@ -628,7 +676,8 @@ private fun AuthenticatedClinicalApp(
                                             onSignOut = {
                                                 signOutUser(
                                                     credentialManager = credentialManager,
-                                                    scope = scope
+                                                    scope = scope,
+                                                    context = context
                                                 )
                                             }
                                         )

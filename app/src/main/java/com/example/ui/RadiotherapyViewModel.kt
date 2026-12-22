@@ -3,6 +3,7 @@ package com.example.ui
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.Appointment
 import com.example.data.AppointmentInput
 import com.example.data.AppointmentStatus
@@ -141,7 +142,7 @@ class RadiotherapyViewModel(
                 _activeWorkspaceId.value = wsId
                 _hasLegacyData.value = teamRepository.hasLegacyPersonalData(currentUserId)
             }.onFailure { err ->
-                Log.w(TAG, "Failed to bootstrap workspace", err)
+                if (BuildConfig.DEBUG) Log.w(TAG, "Failed to bootstrap workspace: ${err.javaClass.simpleName}")
                 _bootstrapError.value = err.message ?: "Impossible d'initialiser l'espace d'équipe."
             }
         }
@@ -232,7 +233,7 @@ class RadiotherapyViewModel(
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
                     val rootError = firestoreError ?: error
-                    Log.w(TAG, "Error observing workspace radiotherapy records", rootError)
+                    if (BuildConfig.DEBUG) Log.w(TAG, "Error observing workspace radiotherapy records: ${rootError.javaClass.simpleName}")
                     emit(
                         ClinicalUiState.Error(
                             rootError.message ?: "Impossible de charger les données de l'équipe."

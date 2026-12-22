@@ -9,7 +9,9 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import com.example.BuildConfig
 import com.example.R
+import com.example.export.ClinicalReportPdfGenerator
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -118,13 +120,13 @@ fun onGoogleSignInClicked(
                 onAuthError("Type d'identifiant Google inattendu.")
             }
         } catch (e: GetCredentialCancellationException) {
-            Log.w(AUTH_TAG, "Google Sign-In cancelled or dismissed: ${e.message}", e)
+            if (BuildConfig.DEBUG) Log.w(AUTH_TAG, "Google Sign-In cancelled")
             onAuthCancelled()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(AUTH_TAG, "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Échec de la connexion Google.")
+            if (BuildConfig.DEBUG) Log.e(AUTH_TAG, "Google Sign-In failed: ${e.javaClass.simpleName}")
+            onAuthError("Échec de la connexion Google. Veuillez réessayer.")
         }
     }
 }
@@ -132,14 +134,18 @@ fun onGoogleSignInClicked(
 fun signOutUser(
     credentialManager: CredentialManager,
     scope: CoroutineScope,
+    context: Context? = null,
     onSignOutComplete: () -> Unit = {}
 ) {
     scope.launch {
         withContext(NonCancellable) {
             try {
+                if (context != null) {
+                    ClinicalReportPdfGenerator.clearExportCache(context)
+                }
                 credentialManager.clearCredentialState(ClearCredentialStateRequest())
             } catch (e: Exception) {
-                Log.w(AUTH_TAG, "Failed to clear credential state: ${e.message}")
+                if (BuildConfig.DEBUG) Log.w(AUTH_TAG, "Failed to clear credential state")
             } finally {
                 Firebase.auth.signOut()
                 onSignOutComplete()
